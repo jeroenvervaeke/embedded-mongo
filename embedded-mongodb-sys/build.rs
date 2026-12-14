@@ -132,8 +132,13 @@ fn main() {
     // own link flags. Without this the cxx bridge puts a `NEEDED libstdc++.so.6` on every
     // artifact that links it -- the Python extension module included -- which pins the
     // wheel's GLIBCXX floor to whichever toolchain happened to build it.
+    // CXXSTDLIB is cc-rs's own switch for the C++ runtime: an embedder that sets it (even empty,
+    // meaning "I link one myself", as a C++ program built with libc++ does) keeps that choice, and
+    // bundling libstdc++ into its archive would collide with the runtime it links.
+    println!("cargo:rerun-if-env-changed=CXXSTDLIB");
     let static_libstdcxx = (target_os == "linux"
-        && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu"))
+        && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu")
+        && env::var_os("CXXSTDLIB").is_none())
     .then(build_link::static_libstdcxx_dir)
     .flatten();
     let mut bridge = cxx_build::bridge("src/ffi.rs");
