@@ -570,9 +570,10 @@ only the first still fails. And `cargo build --offline` does **not** suppress th
 cargo does not pass that flag to build scripts — while `CARGO_NET_OFFLINE=1` does, and turns
 a missing cache entry into an error naming the file it wanted.
 
-The published Linux libraries are built on Ubuntu 24.04 and therefore need **glibc 2.39 or
-newer**; a source build has no such floor. Rather than failing at load time, `build.rs`
-compares the requirement against the host and stops the build with the remedy.
+The published Linux libraries are built in manylinux_2_28 and need **glibc 2.28 or newer** —
+Ubuntu 20.04, Debian 11, RHEL 8 and anything later; a source build has no such floor. Rather
+than failing at load time, `build.rs` compares the requirement against the host and stops the
+build with the remedy.
 
 Prebuilt libraries are published for `x86_64-unknown-linux-gnu`,
 `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `aarch64-linux-android` and
@@ -612,7 +613,7 @@ shared runtime, as any other NDK library in the same application does.
 
 Neither Android library gets link-time optimization — those flags are GCC- and `ld.bfd`-
 specific, and the NDK ships neither — so both land near 47 MB against the x86_64 Linux
-build's 34 MB. They do get `--gc-sections`, identical code folding and the version script.
+build's 38 MB. They do get `--gc-sections`, identical code folding and the version script.
 
 A source build needs `ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT` pointing at an NDK r27 or
 newer, and `EMBEDDED_MONGODB_ANDROID_API` overrides the API level. The NDK's clang
@@ -645,6 +646,19 @@ mongo::executor::makeNetworkInterface` or similar.
 when the native sources change. Cargo-run tests and examples find the library through the sys
 crate's build output; standalone binaries still need it in the platform loader path.
 
+A library built that way needs at least the glibc of the machine that built it. To build one
+for the same glibc 2.28 floor as the published ones, build where `native.yml` does: inside
+manylinux_2_28, through a script whose only prerequisite is Docker. It brings its own Rust,
+Bazel and GCC, keeps them in `~/.cache/embedded-mongodb-manylinux_2_28`, and writes as you
+rather than as root:
+
+```sh
+EMBEDDED_MONGODB_BUILD_FROM_SOURCE=1 ./scripts/in-manylinux
+mkdir -p stage
+cp -L mongo/bazel-bin/external/mongot_localdev/libembedded_mongodb_native.so stage/
+EMBEDDED_MONGODB_NATIVE_LIB_DIR=$PWD/stage cargo test --release --all-targets
+```
+
 Changing anything the published library was built from — the submodule pin, `patches/`,
 `embedded-mongodb-sys/native/` or `build_native.rs` — makes the published library stale.
 `build.rs` detects that and refuses to use it, rather than linking an engine that no longer
@@ -668,15 +682,15 @@ macOS is roughly twice the size because `native/BUILD.bazel` gates link-time opt
 the version script on `@platforms//os:linux`, so it gets neither.
 
 The release build is size-optimized rather than speed-optimized: `-Os`, link-time optimization,
-per-function and per-data sections with `--gc-sections`, packed relative relocations, only the
-six `extern "C"` entry points exported, and no TLS, gRPC, OpenTelemetry or enterprise modules.
+per-function and per-data sections with `--gc-sections`, only the six `extern "C"` entry points exported, and no TLS, gRPC, OpenTelemetry or enterprise modules.
 Run `./scripts/apply-mongo-patches` before building. It trims the embedded ICU collation tables
 (2.6 MB), removes the slot-based execution engine so queries run on the classic one (4.7 MB), the
 replication implementation the embedded server never uses (1.1 MB), the sharding runtime (2.5 MB)
 and the network stack (0.9 MB), and fixes an assertion that aborted the host process on the first
 `hello` a driver sends. See
 [`docs/native-size-reduction.md`](docs/native-size-reduction.md) for the measurements and what
-further reduction would cost. Packed relative relocations require glibc 2.36 or newer.
+further reduction would cost. Packed relative relocations (DT_RELR) are left off on Linux:
+they would save about 3.8 MB, but a library using them needs glibc 2.36 or newer to load at all.
 LTO is linked with `ld.bfd`, which must be on `PATH`; lld cannot read GCC's IR. The C++ runtime
 is linked statically, which costs a couple of megabytes and keeps a published library's
 `GLIBCXX` requirement from following whichever toolchain happened to build it.

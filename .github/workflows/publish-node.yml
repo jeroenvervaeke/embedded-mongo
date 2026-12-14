@@ -46,11 +46,26 @@ jobs:
         with:
           path: ${{ matrix.cache }}
           key: native-lib-${{ matrix.target }}-${{ hashFiles('embedded-mongodb-sys/prebuilt.rs') }}
+      # In the manylinux_2_28 image on Linux, so the addon needs glibc 2.28 rather than the
+      # runner's; see scripts/in-manylinux.
       - name: Build the addon and put the engine beside it
+        if: runner.os == 'Linux'
+        working-directory: embedded-mongodb-node
+        run: ../scripts/in-manylinux --node bash -c 'npm ci && npm run build'
+      - name: Build the addon and put the engine beside it
+        if: runner.os != 'Linux'
         working-directory: embedded-mongodb-node
         run: |
           npm ci
           npm run build
+      - name: Check the addon and the engine load on glibc 2.28
+        if: runner.os == 'Linux'
+        working-directory: embedded-mongodb-node
+        run: |
+          set -euo pipefail
+          for lib in embedded-mongodb.*.node libembedded_mongodb_native.so; do
+            ../scripts/check-glibc-floor "$lib" 2.28
+          done
       # What is about to be published is what was just tested, on the machine that built it.
       - name: Run the binding's tests
         working-directory: embedded-mongodb-node

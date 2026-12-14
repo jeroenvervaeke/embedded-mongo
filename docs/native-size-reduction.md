@@ -30,7 +30,7 @@ Everything above the rule was established in earlier rounds and is unchanged.
 | --- | --- | --- |
 | Original | 147,116,136 | — |
 | `-ffunction-sections -fdata-sections` + `--gc-sections --icf=all` | 101,593,920 | −31% |
-| `-Wl,-z,pack-relative-relocs` (DT_RELR) | 96,509,736 | −5.1 MB |
+| `-Wl,-z,pack-relative-relocs` (DT_RELR) — since dropped on linux-gnu, see below | 96,509,736 | −5.1 MB |
 | `--//bazel/config:opt=size` (`-Os` instead of `-O2`) | 61,956,680 | −34.6 MB |
 | `ssl=False`, `build_otel=False`, `build_enterprise=False` | 54,050,888 | −7.9 MB |
 | — rebuilt on the older GCC — | 54,216,296 | |
@@ -400,7 +400,7 @@ gh workflow run native.yml --ref <branch> -f publish=true
 
 That builds all four targets, asserts each library's size against a per-target band, checks
 the Linux ones carry no `GLIBCXX`, `CXXABI` or `GCC_` version needs and no glibc requirement
-above 2.39, runs the test suite against the fresh library, publishes a release, and commits
+above 2.28, runs the test suite against the fresh library, publishes a release, and commits
 the regenerated manifest. The band in `.github/workflows/native.yml` is what turns a size
 regression into a failed build rather than a surprise, so a change that legitimately moves
 the number has to move the band with it.
@@ -431,8 +431,16 @@ which is worth about 160 KB on its own, so this does not chain to the byte eithe
 Note that the published libraries link the C++ runtime statically
 (`-static-libstdc++ -static-libgcc`). Every figure in this document predates that, so a
 published library is larger than the table below by whatever `libstdc++.a` contributes.
-Otherwise the floor would be set by whichever compiler the CI image happens to ship, and GCC
-14 already emits the highest `GLIBCXX` version manylinux_2_39 permits.
+Otherwise every consumer would need a libstdc++ at least as new as GCC 14's, which no
+glibc-2.28-era system has.
+
+The published Linux libraries also no longer use DT_RELR, the 5.1 MB row near the top of the
+table. A library carrying it needs `GLIBC_ABI_DT_RELR`, which only glibc 2.36 and newer
+provide, and the published libraries are promised to load on glibc 2.28 — they are built in
+manylinux_2_28 for that reason. Dropping it put 160,977 relative relocations back into
+`.rela.dyn` at 24 bytes each, 3.83 MB; the same rebuild moved to gcc-toolset-14 and its
+`libstdc++.a`, which took 0.47 MB off `.text`. Net, x86_64 went from 34,575,480 bytes to
+**37,980,088**. Android is unaffected: it never had DT_RELR in its flags.
 
 ## Reproducing
 
@@ -457,7 +465,6 @@ bazel build @mongot_localdev//:libembedded_mongodb_native.so \
   --features=-linker_lld --features=-default_linker_lld \
   --features=-supports_start_end_lib \
   --linkopt=-Wl,-z,defs,--strip-all --linkopt=-Wl,--gc-sections \
-  --linkopt=-Wl,-z,pack-relative-relocs \
   --config=native_toolchain --compiler_type=gcc \
   --//bazel/config:allocator=system --disable_warnings_as_errors=True \
   --copt=-include --copt=sys/syscall.h --copt=-fPIC

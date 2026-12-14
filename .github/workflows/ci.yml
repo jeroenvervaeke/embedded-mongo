@@ -165,12 +165,21 @@ jobs:
         with:
           path: ${{ matrix.cache }}
           key: native-lib-${{ matrix.target }}-${{ hashFiles('embedded-mongodb-sys/prebuilt.rs') }}
+      # One wheel per platform, so there is no per-Python matrix and no cibuildwheel. On Linux
+      # it is built in the manylinux_2_28 image all the same: the extension module links the
+      # build machine's glibc and, through the cxx bridge, its compiler's static libstdc++, so
+      # a wheel built on the runner would need the runner's glibc whatever the engine needs.
       - name: Build the wheel
+        if: runner.os == 'Linux'
+        # patchelf comes with the image.
+        run: |
+          scripts/in-manylinux bash -c "
+            pip install --user 'maturin>=1.9,<2'
+            maturin build --release --out wheels"
+      - name: Build the wheel
+        if: runner.os != 'Linux'
         run: |
           set -euo pipefail
-          # One wheel per platform, so there is no per-Python matrix and no cibuildwheel: its
-          # manylinux containers buy nothing here, because the prebuilt library's glibc floor
-          # is already fixed by the machine that built it.
           pip install 'maturin[patchelf]>=1.9,<2'
           maturin build --release --out wheels
       - name: Check the wheel carries the engine and both client surfaces
@@ -195,6 +204,17 @@ jobs:
               || { echo "::error::the wheel is missing $required"; printf '%s\n' "$contents" >&2; exit 1; }
           done
           echo "the wheel carries the engine and both client surfaces"
+      # Every shared object in the wheel, not just the engine: the extension module carries the
+      # glibc symbol versions of wherever it was linked, the static libstdc++ included, and is
+      # what proves the manylinux image above did its job.
+      - name: Check the wheel loads on glibc 2.28
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          unpacked=$(mktemp -d)
+          python -m zipfile -e "$(ls wheels/*.whl)" "$unpacked"
+          find "$unpacked" -name '*.so*' -type f -print0 \
+            | xargs -0 -I{} ./scripts/check-glibc-floor {} 2.28
 
       # Installed from the wheel this job just built, with PyMongo resolved from PyPI, so what
       # runs is what a user would get rather than the working tree. `pymongo-embedded` itself
@@ -240,10 +260,17 @@ jobs:
         with:
           path: ${{ matrix.cache }}
           key: native-lib-${{ matrix.target }}-${{ hashFiles('embedded-mongodb-sys/prebuilt.rs') }}
+      # `npm run build` is napi-rs's cargo build plus scripts/bundle-engine.js, which copies
+      # the engine next to the addon here and into the platform package under npm/. On Linux
+      # it runs in the manylinux_2_28 image, for the same reason the wheel does: the addon
+      # links the build machine's glibc and its compiler's static libstdc++.
       - name: Build the addon and put the engine beside it
+        if: runner.os == 'Linux'
         working-directory: embedded-mongodb-node
-        # `npm run build` is napi-rs's cargo build plus scripts/bundle-engine.js, which copies
-        # the engine next to the addon here and into the platform package under npm/.
+        run: ../scripts/in-manylinux --node bash -c 'npm ci && npm run build'
+      - name: Build the addon and put the engine beside it
+        if: runner.os != 'Linux'
+        working-directory: embedded-mongodb-node
         run: |
           npm ci
           npm run build
@@ -258,6 +285,14 @@ jobs:
             test -f "$required" || { echo "::error::the platform package is missing $required"; ls -R npm >&2; exit 1; }
           done
           echo "npm/$platform carries the addon and the engine"
+      - name: Check the addon and the engine load on glibc 2.28
+        if: runner.os == 'Linux'
+        working-directory: embedded-mongodb-node
+        run: |
+          set -euo pipefail
+          for lib in embedded-mongodb.*.node libembedded_mongodb_native.so; do
+            ../scripts/check-glibc-floor "$lib" 2.28
+          done
       # The behaviour: CRUD and cursors through the driver, the handshake the driver runs
       # without sessions, unacknowledged writes, parallel connections, the one-engine-per-
       # process rule, and the MongoClient class over both kinds of URI.

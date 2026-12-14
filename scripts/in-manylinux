@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Runs a command inside manylinux_2_28 -- AlmaLinux 8, glibc 2.28, gcc-toolset-14 -- which is
+# where the published Linux engine libraries are built, so that they load on glibc 2.28.
+#
+#   scripts/in-manylinux                             release build of the engine from source
+#   scripts/in-manylinux [--node] <command> [args...] anything else, e.g. a cargo build with -vv
+#
+# The Python wheel and the Node addon are built in here too: their extension modules link the
+# same glibc and, through the cxx bridge, the same static libstdc++. --node brings the host's
+# Node along for napi-rs. It has to be the official build -- what setup-node installs -- which
+# needs nothing from the host beyond glibc 2.28; a distribution's Node, under /usr, will not do.
+#
+# The command runs in the caller's directory, which has to be inside the repository.
+#
+# Why a container rather than flags: a library's glibc floor is that of the glibc it was linked
+# against, and not only through the engine's own code. -static-libstdc++ and -static-libgcc copy
+# in archives the distribution compiled against its own glibc -- Ubuntu 24.04's libstdc++.a calls
+# arc4random (2.36) and __isoc23_strtoul (2.38), its libgcc_eh.a _dl_find_object (2.35) -- so no
+# header or flag on a newer host brings the floor down. An older distribution is the only fix, and
+# MongoDB needs GCC 14.2, which on glibc 2.28 only gcc-toolset-14 provides; Ubuntu 22.04 has no
+# GCC 14 at all.
+#
+# The repository and the container's HOME are mounted at their host paths. Bazel's output base
+# lives under that HOME and cargo's OUT_DIR holds a symlink into it, so the library and the link
+# params beside it resolve on the host after the container has gone -- native.yml copies both out
+# in the same step, and collect-third-party-notices reads the execroot later.
+#
+# Files are written as the calling user, not root. Downloads -- bazelisk's Bazel and uv's
+# wheels -- are shared with the host, since they do not depend on which side fetched them; that
+# is also where native.yml's bootstrap cache puts them. Bazel's output base, rustup and the
+# Bazel launcher stay in the container's own HOME, so neither build invalidates the other's.
+set -euo pipefail
+
+node=()
+if [ "${1:-}" = --node ]; then
+  shift
+  # Mounted whole, not just the binary: npm and npx live under lib/ and are reached through
+  # relative symlinks.
+  prefix=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
+  node=(--volume "$prefix:/opt/node:ro")
+fi
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+# No emulation: an aarch64 build runs on an aarch64 host, as native.yml's arm runner does.
+arch=$(uname -m)
+case $arch in
+  x86_64 | aarch64) ;;
+  *) echo "no manylinux_2_28 image for $arch" >&2; exit 1 ;;
+esac
+image=${EMBEDDED_MONGODB_LINUX_IMAGE:-quay.io/pypa/manylinux_2_28_$arch}
+cache=${XDG_CACHE_HOME:-$HOME/.cache}
+home=${EMBEDDED_MONGODB_CONTAINER_HOME:-$cache/embedded-mongodb-manylinux_2_28}
+bazelisk=$cache/bazelisk
+uv=$cache/uv
+# Where build.rs keeps the prebuilt engine it downloads; shared so that the host's copy, and
+# the actions/cache step that saves it, serve a binding build in here.
+engine=${EMBEDDED_MONGODB_CACHE_DIR:-$cache/embedded-mongodb}
+# Before docker run, which would otherwise create any that are missing as root.
+mkdir -p "$home" "$bazelisk" "$uv" "$engine"
+
+[ $# -gt 0 ] || set -- cargo build --release -p embedded-mongodb-sys
+
+# The build's own settings -- EMBEDDED_MONGODB_BUILD_FROM_SOURCE, EMBEDDED_MONGODB_BAZEL_JOBS --
+# and CI, which mongo's Bazel wrapper reads. Nothing else from the host: its CC, PATH and
+# CARGO_HOME name things that do not exist in the image.
+forward=()
+while IFS= read -r name; do
+  forward+=(--env "$name")
+done < <(compgen -e | grep -E '^(EMBEDDED_MONGODB_[A-Z_]+|CI)$' || true)
+
+# Runs inside the container. Everything it prints before the command goes to stderr, so that
+# a caller can redirect the command's stdout -- cargo's JSON messages -- and get only that.
+inner=$(cat <<'EOF'
+set -euo pipefail
+toolset=/opt/rh/gcc-toolset-14/root/usr/bin
+
+# The tag is rebuilt every week, so check the two properties the floor rests on rather than
+# trusting it.
+libc=$(getconf GNU_LIBC_VERSION)
+test "$libc" = 'glibc 2.28' || { echo "the image has $libc, not glibc 2.28" >&2; exit 1; }
+gcc=$("$toolset/gcc" -dumpfullversion)
+test "$(printf '14.2\n%s\n' "$gcc" | sort -V | head -1)" = 14.2 \
+  || { echo "gcc-toolset-14 is GCC $gcc, below MongoDB's 14.2" >&2; exit 1; }
+echo "building in $(. /etc/os-release && echo "$PRETTY_NAME"), $libc, GCC $gcc" >&2
+
+export CC=$toolset/gcc CXX=$toolset/g++
+# mongo's native toolchain takes its binutils from /usr/bin unless told otherwise, and that is
+# AlmaLinux's binutils 2.30 with no LTO plugin. Its ar would leave GCC 14's IR objects out of
+# the archive index, so the link could not pull anything from an archive that is not
+# alwayslink. gcc-ar and gcc-nm load the compiler's own plugin.
+export AR=$toolset/gcc-ar NM=$toolset/gcc-nm LD=$toolset/ld AS=$toolset/as DWP=$toolset/dwp \
+  OBJCOPY=$toolset/objcopy OBJDUMP=$toolset/objdump STRIP=$toolset/strip
+export PATH=/opt/node/bin:$HOME/.cargo/bin:$HOME/.local/bin:/opt/python/cp313-cp313/bin:$PATH
+
+if [ ! -x "$HOME/.cargo/bin/cargo" ]; then
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --profile minimal --no-modify-path >&2
+fi
+# .bazelversion pins a MongoDB fork of Bazel that only MongoDB's bazelisk can resolve.
+if [ ! -x "$HOME/.local/bin/bazel" ]; then
+  python3.13 "$REPO/mongo/buildscripts/install_bazel.py" >&2
+fi
+
+# mongo's Bazel wrapper reuses mongo/python3-venv whenever it exists, and the venv links to
+# whatever python3 made it. One made on the host points at an interpreter that is missing
+# here, or -- /usr/bin/python3 -- is AlmaLinux's 3.6, and either way the wrapper fails with
+# nothing to say why. Made in here, it links to /opt/python/cp313-cp313, which every run has.
+venv=$REPO/mongo/python3-venv
+if [ -e "$venv" ] && ! "$venv/bin/python3" -c \
+    'import sys; sys.exit(sys.version_info[:2] != (3, 13))' 2> /dev/null; then
+  echo "$venv was made outside this container and cannot run in it; delete it and rerun" >&2
+  exit 1
+fi
+
+exec "$@"
+EOF
+)
+
+# --init reaps the Bazel server, which outlives each client call and would otherwise leave
+# zombies behind. A stale server from an earlier container is detected and replaced by Bazel.
+exec docker run --rm --init \
+  --user "$(id -u):$(id -g)" \
+  --volume "$repo:$repo" --volume "$home:$home" \
+  --volume "$bazelisk:$bazelisk" --volume "$uv:$uv" --volume "$engine:$engine" \
+  "${node[@]}" \
+  --workdir "$PWD" --env REPO="$repo" \
+  --env HOME="$home" --env USER="$(id -un)" \
+  --env BAZELISK_HOME="$bazelisk" --env UV_CACHE_DIR="$uv" \
+  --env EMBEDDED_MONGODB_CACHE_DIR="$engine" \
+  "${forward[@]}" \
+  "$image" bash -c "$inner" in-manylinux "$@"

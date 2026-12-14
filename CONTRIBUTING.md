@@ -87,13 +87,17 @@ at load.
 | what | where | key |
 | --- | --- | --- |
 | Downloaded library | `ci.yml`, every job that builds Rust | `native-lib-<target>-<hash of prebuilt.rs>` |
-| Bazel bootstrap | `native.yml` build jobs | `bazel-bootstrap-<target>-<hash of .bazelversion, .bazeliskrc, MODULE.bazel.lock, uv.lock>` |
+| Bazel bootstrap | `native.yml` build jobs | `bazel-bootstrap-<target>-[manylinux_2_28-]<hash of .bazelversion, .bazeliskrc, MODULE.bazel.lock, uv.lock>` |
 
 The bootstrap cache holds bazelisk, the uv cache and `mongo/python3-venv`. It exists because
 `.bazelversion` pins a MongoDB *fork* of Bazel that ordinary bazelisk cannot resolve, and
 because mongo's wrapper hook runs `uv sync` from PyPI on every cold invocation — a network
 bootstrap on the critical path of a three-hour job. Both bazelisk paths are listed, since it
-uses `Library/Caches` on macOS.
+uses `Library/Caches` on macOS. The two `linux-gnu` legs build inside manylinux_2_28 through
+`scripts/in-manylinux`, which mounts the runner's bazelisk and uv caches into the
+container, so the same paths serve them; their key names the container because the venv does
+not carry over — it points at the interpreter that made it, which a runner-built one would
+not find in the container.
 
 **There is deliberately no Bazel disk cache.** Its hit rate is lowest exactly when it would
 help — any change worth building edits a central `BUILD.bazel` — while costing gigabytes
@@ -161,9 +165,11 @@ what to use for a dry run.
 
 ### What it does, all of it automatically
 
-1. **build**, one job per target, from the pinned submodule with the patches applied. Then,
-   before anything is published: a per-target size band, an ELF version-need check on Linux
-   (no `GLIBCXX`/`CXXABI`/`GCC_`, glibc no higher than 2.39), the Mach-O identity and
+1. **build**, one job per target, from the pinned submodule with the patches applied — the
+   two `linux-gnu` targets inside manylinux_2_28 via `scripts/in-manylinux`, so they
+   load on glibc 2.28. Then, before anything is published: a per-target size band, an ELF
+   version-need check on Linux (no `GLIBCXX`/`CXXABI`/`GCC_`, and
+   `scripts/check-glibc-floor` holding glibc to 2.28 at most), the Mach-O identity and
    signature on macOS, and a smoke test that loads the library and runs the whole suite.
    Android is checked against the NDK's own bionic stubs instead — every imported symbol has
    to resolve at the pinned API level, which is what a shared library never proves at link

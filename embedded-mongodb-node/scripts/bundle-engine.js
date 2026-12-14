@@ -27,11 +27,20 @@ const triple =
 if (!triple) throw new Error('could not read the host target triple from rustc -vV');
 // Newest first: a target directory keeps the output of every fingerprint it has ever had, and
 // an older one would be a different library.
+//
+// Both of cargo's layouts: `build/embedded-mongodb-sys-<hash>/out`, and the per-package
+// `build/embedded-mongodb-sys/<hash>/out` that newer cargo writes instead (1.100 does). Whichever
+// cargo `stable` is that day builds this, so neither layout can be assumed.
 const buildDir = path.join(targetDir, triple, 'release', 'build');
 const engine = fs
   .readdirSync(buildDir)
-  .filter((name) => name.startsWith('embedded-mongodb-sys-'))
-  .map((name) => path.join(buildDir, name, 'out', ENGINE))
+  .flatMap((name) => {
+    if (name.startsWith('embedded-mongodb-sys-')) return [path.join(buildDir, name)];
+    if (name !== 'embedded-mongodb-sys') return [];
+    const hashes = path.join(buildDir, name);
+    return fs.readdirSync(hashes).map((hash) => path.join(hashes, hash));
+  })
+  .map((dir) => path.join(dir, 'out', ENGINE))
   .filter((candidate) => fs.existsSync(candidate))
   .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
 if (!engine) throw new Error(`no ${ENGINE} under ${buildDir}; run cargo build --release first`);

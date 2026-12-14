@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Checks a Linux build of the engine against the oldest glibc it is promised to load on, and
+# prints the glibc version it actually needs.
+#
+#   scripts/check-glibc-floor <library> <ceiling>     e.g. ... stage/lib.so 2.28
+#
+# The engine is published on its own, long before any wheel is built around it, and Rust and
+# npm consumers never meet maturin's policy check at all. A library that needs too new a glibc
+# installs cleanly and dies at load time; this is the check that stops one being published.
+set -euo pipefail
+
+lib=${1:?usage: check-glibc-floor <library> <ceiling>}
+ceiling=${2:?usage: check-glibc-floor <library> <ceiling>}
+
+echo "$lib" >&2
+# Only glibc's own versions. GLIBCXX_, CXXABI_ and GCC_ belong to other libraries.
+needs=$(readelf --wide -V "$lib" | grep -oE 'Name: GLIBC_[A-Za-z0-9_.]+' | sed 's/^Name: //' \
+        | sort -u)
+echo "$needs" >&2
+
+# Fail on anything unrecognised rather than quietly ignoring it. Three-component versions are
+# real: GLIBC_2.2.5, GLIBC_2.3.2, GLIBC_2.3.4 all appear on x86_64.
+unknown=$(grep -vE '^GLIBC_(2\.[0-9]+(\.[0-9]+)?|ABI_DT_RELR)$' <<<"$needs" || true)
+test -z "$unknown" || { echo "unrecognised version needs: $unknown" >&2; exit 1; }
+
+# GLIBC_ABI_DT_RELR is what -z pack-relative-relocs adds, and only glibc 2.36 and newer
+# provide it: an older loader refuses the library outright.
+versions=$(sed -n 's/^GLIBC_\(2\.[0-9.]*\)$/\1/p' <<<"$needs")
+! grep -qx GLIBC_ABI_DT_RELR <<<"$needs" || versions=$(printf '%s\n2.36' "$versions")
+floor=$(sort -uV <<<"$versions" | tail -1)
+
+highest=$(printf '%s\n%s\n' "$floor" "$ceiling" | sort -uV | tail -1)
+test "$highest" = "$ceiling" \
+    || { echo "glibc floor $floor is above $ceiling" >&2; exit 1; }
+echo "glibc floor: $floor" >&2
+echo "$floor"

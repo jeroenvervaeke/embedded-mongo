@@ -124,18 +124,27 @@ pub(crate) fn build_native(workspace_root: &Path, crate_root: &Path) -> PathBuf 
                 "--features=-supports_start_end_lib",
                 "--linkopt=-Wl,-z,defs,--strip-all",
                 "--linkopt=-Wl,--gc-sections",
+                // mongo's toolchain links -latomic after these, and nothing in the engine
+                // calls into it. Ubuntu's GCC passes --as-needed by default and so dropped
+                // it silently; gcc-toolset-14, which builds the published library, does not,
+                // and left a NEEDED on libatomic.so.1 -- not part of glibc, absent from a
+                // stock Ubuntu 22.04, and the library then fails to load there.
+                "--linkopt=-Wl,--as-needed",
                 // No --icf=all here: bfd has no identical code folding. It was worth 2.6 MB
                 // against lld before LTO, but nothing after it -- linking these objects with
                 // mold, which does fold, changes the library by 256 bytes. GCC's -fipa-icf
                 // has already found all of it.
                 //
-                // DT_RELR packs the millions of relative relocations a PIC library of this
-                // size accumulates; needs glibc 2.36 or newer at runtime.
-                "--linkopt=-Wl,-z,pack-relative-relocs",
-                // The published library is built by whichever toolchain CI happens to run,
-                // so a dynamic libstdc++ would let its GLIBCXX and CXXABI floor move with
-                // the runner image -- and GCC 14 already emits the highest versions
-                // manylinux_2_39 permits, leaving no headroom. Safe here because export.map
+                // No -z pack-relative-relocs, though DT_RELR would save about 3.8 MB: it makes
+                // the library need GLIBC_ABI_DT_RELR, which only glibc 2.36 and newer provide,
+                // and an older loader refuses the library outright rather than falling back.
+                // The published library is promised to load on glibc 2.28.
+                //
+                // A dynamic libstdc++ would make every consumer supply one at least as new as
+                // the toolchain that built the library -- GCC 14's GLIBCXX_3.4.33, which
+                // glibc-2.28-era systems do not have -- and would let that floor move with
+                // each compiler upgrade. Linked in, it asks nothing of the consumer beyond
+                // glibc, whose floor the build image pins. Safe here because export.map
                 // limits the surface to six extern "C" entry points, so no C++ type or
                 // exception crosses the boundary. Costs about 2.4 MB.
                 "--linkopt=-static-libstdc++",
