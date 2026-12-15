@@ -19,6 +19,16 @@ pub(crate) fn install(source: &Path, destination: &Path, target_os: &str, host: 
         Err(error) => panic!("failed to replace {}: {error}", destination.display()),
     }
 
+    // An archive is linked into the crate's own artifacts, so OUT_DIR must hold the bytes
+    // themselves: a build tool that sandboxes each action (Bazel) hands OUT_DIR to the compile
+    // as a directory, and a symlink out of it would dangle there.
+    if source.extension().is_some_and(|extension| extension == "a") {
+        fs::copy(source, destination).unwrap_or_else(|error| {
+            panic!("failed to copy into {}: {error}", destination.display())
+        });
+        return;
+    }
+
     if target_os != "macos" {
         #[cfg(unix)]
         std::os::unix::fs::symlink(source, destination)

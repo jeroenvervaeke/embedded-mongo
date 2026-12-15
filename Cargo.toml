@@ -18,6 +18,10 @@ license = "SSPL-1.0"
 publish = false
 exclude = ["mongo"]
 
+[features]
+# Link the engine statically: no shared library to ship or find at run time. Linux only.
+static = ["embedded-mongodb-sys/static"]
+
 [dependencies]
 bson = { version = "3.1.0", features = ["serde"] }
 embedded-mongodb-sys = { path = "embedded-mongodb-sys" }

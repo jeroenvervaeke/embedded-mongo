@@ -554,8 +554,8 @@ on macOS — so `cargo clean` does not throw it away.
 
 There are three modes, and the first match wins:
 
-1. `EMBEDDED_MONGODB_NATIVE_LIB_DIR=<dir>` — use the `libembedded_mongodb_native.so` in
-   `<dir>`, unconditionally. This is the answer for hermetic builds, air-gapped machines and
+1. `EMBEDDED_MONGODB_NATIVE_LIB_DIR=<dir>` — use the `libembedded_mongodb_native.so` (or,
+   with the `static` feature, `.a`) in `<dir>`, unconditionally. This is the answer for hermetic builds, air-gapped machines and
    distribution packaging.
 2. `EMBEDDED_MONGODB_BUILD_FROM_SOURCE=1` — compile the engine from the pinned submodule.
    Hours, and about 13 GB of disk.
@@ -580,6 +580,25 @@ Prebuilt libraries are published for `x86_64-unknown-linux-gnu`,
 `x86_64-linux-android`. Anything else — an Intel Mac, musl, a BSD — builds from source, which
 a later section covers. Intel macOS is absent because that runner could not finish a build
 inside GitHub's six-hour job limit, and GitHub retires the image in August 2027 regardless.
+
+### Linking the engine statically
+
+By default the engine is a shared library, found at run time beside the binary or on the
+loader path. On Linux (glibc), the `static` feature links it into the binary instead:
+
+```toml
+embedded-mongodb = { git = "https://github.com/jeroenvervaeke/embedded-mongo", features = ["static"] }
+```
+
+The static engine is `libembedded_mongodb_native.a`, one relocatable object in which every
+symbol except the nine `embedded_mongodb_*` entry points is local, so it links into a program
+that carries its own copies of the libraries MongoDB bundles (zlib, zstd, boost, fmt, ICU, ...)
+or uses libc++ rather than libstdc++. Its constructors run at priority 101, before the
+program's own, as a shared library's would. `native/static_engine.bzl` describes how it is
+made. The three modes above apply unchanged; `EMBEDDED_MONGODB_NATIVE_LIB_DIR` then names a
+directory holding the `.a`. A C++ program that links a Rust static library of this crate and
+brings its own C++ runtime sets `CXXSTDLIB` (even empty), which stops the build script from
+bundling libstdc++ for the crate's bridge.
 
 ### Android
 

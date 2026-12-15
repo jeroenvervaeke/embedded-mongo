@@ -33,7 +33,21 @@ mod build_logging;
 // coverage a module would buy would cover nothing.
 include!("prebuilt.rs");
 
-const NATIVE_LIBRARY: &str = "libembedded_mongodb_native.so";
+/// The `static` feature links the engine into the artifact instead of loading it beside it:
+/// a relocatable object whose only global definitions are the entry points, so it brings its
+/// own C++ runtime and third-party libraries without clashing with the embedder's. Linux only.
+fn static_engine() -> bool {
+    env::var_os("CARGO_FEATURE_STATIC").is_some()
+}
+
+/// File name of the engine this build links: an archive with `static`, a shared library otherwise.
+fn native_library() -> &'static str {
+    if static_engine() {
+        "libembedded_mongodb_native.a"
+    } else {
+        "libembedded_mongodb_native.so"
+    }
+}
 
 /// Paths whose contents decide what the published library contains, relative to the
 /// workspace root. `mongo` is the submodule gitlink: `git rev-list` reports a gitlink move as
@@ -67,6 +81,11 @@ fn main() {
     let target = env::var("TARGET").expect("cargo sets TARGET for build scripts");
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let host = env::var("HOST").unwrap_or_default();
+    assert!(
+        !static_engine()
+            || (target_os == "linux" && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu")),
+        "the `static` feature links the engine statically on Linux (glibc) only, not for `{target}`"
+    );
 
     for name in [
         "EMBEDDED_MONGODB_NATIVE_LIB_DIR",
@@ -105,28 +124,23 @@ fn main() {
         println!("cargo:rerun-if-changed={}", patches.display());
     }
 
-    let native_library = resolve(&workspace_root, &crate_root, &target);
+    let engine = resolve(&workspace_root, &crate_root, &target);
     assert!(
-        native_library.is_file(),
+        engine.is_file(),
         "native library not found at {}",
-        native_library.display()
+        engine.display()
     );
-    let native_library = native_library
+    let engine = engine
         .canonicalize()
         .expect("failed to resolve native library path");
     // After every resolution path rather than inside one of them: a library named by
     // EMBEDDED_MONGODB_NATIVE_LIB_DIR gets no checksum and no commit comparison, and a
     // freshly built one is only as current as the tree it came from.
-    build_exports::check_exports(&native_library, &crate_root);
+    build_exports::check_exports(&engine, &crate_root);
 
     let out_dir =
         PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR for build scripts"));
-    build_link::install(
-        &native_library,
-        &out_dir.join(NATIVE_LIBRARY),
-        &target_os,
-        &host,
-    );
+    build_link::install(&engine, &out_dir.join(native_library()), &target_os, &host);
 
     // Half of the C++ runtime story; the native library covers the other half through its
     // own link flags. Without this the cxx bridge puts a `NEEDED libstdc++.so.6` on every
@@ -163,8 +177,20 @@ fn main() {
     // they sit under the target directory, so linking straight from the cache would keep the
     // wheel working while breaking every `cargo test`, example and bench.
     println!("cargo:rustc-link-search=native={}", out_dir.display());
-    println!("cargo:rustc-link-lib=dylib=embedded_mongodb_native");
+    if static_engine() {
+        println!("cargo:rustc-link-lib=static=embedded_mongodb_native");
+        // What the engine's object still leaves to the C library, as the shared one's NEEDED
+        // entries do. Since glibc 2.34 these are stubs; before it they hold the symbols.
+        for library in SYSTEM_LIBRARIES {
+            println!("cargo:rustc-link-lib=dylib={library}");
+        }
+    } else {
+        println!("cargo:rustc-link-lib=dylib=embedded_mongodb_native");
+    }
 }
+
+/// glibc libraries the static engine references, in link order.
+const SYSTEM_LIBRARIES: &[&str] = &["pthread", "dl", "m"];
 
 /// `EMBEDDED_MONGODB_NATIVE_LIB_DIR` > `EMBEDDED_MONGODB_BUILD_FROM_SOURCE` > prebuilt.
 fn resolve(workspace_root: &Path, crate_root: &Path, target: &str) -> PathBuf {
@@ -181,7 +207,7 @@ fn resolve(workspace_root: &Path, crate_root: &Path, target: &str) -> PathBuf {
              EMBEDDED_MONGODB_NATIVE_LIB_DIR={}, not the published one",
             native_dir.display()
         );
-        return native_dir.join(NATIVE_LIBRARY);
+        return native_dir.join(native_library());
     }
 
     if flag("EMBEDDED_MONGODB_BUILD_FROM_SOURCE") {
@@ -198,21 +224,30 @@ fn resolve(workspace_root: &Path, crate_root: &Path, target: &str) -> PathBuf {
         return build_native::build_native(workspace_root, crate_root);
     }
 
-    let Some(entry) = PREBUILT.iter().find(|entry| entry.target == target) else {
+    let extension = Path::new(native_library())
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .expect("the native library has an extension");
+    let Some(entry) = PREBUILT.iter().find(|entry| {
+        entry.target == target
+            && Path::new(entry.asset).extension().and_then(|e| e.to_str()) == Some(extension)
+    }) else {
         // Never fall back to bazel here: an unannounced multi-hour, ~9 GB build is far worse
         // than one line naming the variable that starts one deliberately.
-        let published: Vec<&str> = PREBUILT.iter().map(|entry| entry.target).collect();
+        let published: Vec<&str> = PREBUILT.iter().map(|entry| entry.asset).collect();
         let available = if published.is_empty() {
             "no prebuilt libraries have been published yet".to_string()
         } else {
             format!("release {RELEASE_TAG} has: {}", published.join(", "))
         };
         panic!(
-            "no prebuilt embedded MongoDB library is published for `{target}` ({available}).\
+            "no prebuilt embedded MongoDB library ({}) is published for `{target}` ({available}).\
              \n\n  \
              * build the engine yourself: EMBEDDED_MONGODB_BUILD_FROM_SOURCE=1 cargo build\n  \
              * or supply one you have:    EMBEDDED_MONGODB_NATIVE_LIB_DIR=<dir containing \
-             {NATIVE_LIBRARY}>\n"
+             {}>\n",
+            native_library(),
+            native_library()
         );
     };
     build_freshness::check_not_stale(workspace_root);

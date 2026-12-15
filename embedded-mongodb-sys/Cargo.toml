@@ -7,6 +7,11 @@ license = "SSPL-1.0"
 publish = false
 links = "embedded_mongodb_native"
 
+[features]
+# Link the engine into the artifact rather than load libembedded_mongodb_native.so beside it.
+# Linux (glibc) only; see `static_engine` in build.rs.
+static = []
+
 [dependencies]
 cxx = "1"
 thiserror = "2"

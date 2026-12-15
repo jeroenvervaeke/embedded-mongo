@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // The NDK toolchain and the API level it targets, which are part of the library's ABI.
-use crate::NATIVE_LIBRARY;
 use crate::build_android::AndroidNdk;
 use crate::build_logging::run_logged;
+use crate::native_library;
 
 pub(crate) fn build_native(workspace_root: &Path, crate_root: &Path) -> PathBuf {
     let mongo_root = workspace_root.join("mongo");
@@ -65,7 +65,7 @@ pub(crate) fn build_native(workspace_root: &Path, crate_root: &Path) -> PathBuf 
     command
         .current_dir(&mongo_root)
         .arg("build")
-        .arg("@mongot_localdev//:libembedded_mongodb_native.so")
+        .arg(format!("@mongot_localdev//:{}", native_library()))
         .arg(format!(
             "--override_repository=mongot_localdev={}",
             crate_root.join("native").display()
@@ -234,5 +234,5 @@ pub(crate) fn build_native(workspace_root: &Path, crate_root: &Path) -> PathBuf 
 
     mongo_root
         .join("bazel-bin/external/mongot_localdev")
-        .join(NATIVE_LIBRARY)
+        .join(native_library())
 }
