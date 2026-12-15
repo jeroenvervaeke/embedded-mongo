@@ -36,9 +36,9 @@ src/third_party/unwind	upstream	libunwind
 src/third_party/wiredtiger	upstream	3rd party software included in the WiredTiger library
 src/third_party/yaml-cpp	upstream	yaml-cpp
 src/third_party/zstandard	upstream	Zstandard
-external/abseil-cpp	upstream	abseil-cpp
+external/abseil-cpp+	upstream	abseil-cpp
 external/re2	upstream	re2
-external/zlib	upstream	zlib
+external/zlib+	upstream	zlib
 
 # Linked, and MongoDB's notices do not cover them: their inventory marks both as not
 # distributed in release binaries, because MongoDB links them only in their own tooling.
@@ -59,4 +59,4 @@ src/third_party/libdwarf	absent	reached only through cpptrace
 external/googletest	review	no licence text in the checkout; decide before publishing
 
 # This project's own code, covered by LICENSE and NOTICE.
-external/mongot_localdev	ours	embedded-mongodb-sys/native
+external/+new_local_repository+mongot_localdev	ours	embedded-mongodb-sys/native

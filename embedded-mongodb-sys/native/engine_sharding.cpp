@@ -93,6 +93,9 @@ public:
     void checkDbVersionOrThrow(mongo::OperationContext*,
                                const mongo::DatabaseVersion&) const override {}
     void assertIsPrimaryShardForDb(mongo::OperationContext*) const override {}
+    bool isPrimaryShardForDb(mongo::OperationContext*) const override {
+        return true;
+    }
     bool isMovePrimaryInProgress() const override {
         return false;
     }
