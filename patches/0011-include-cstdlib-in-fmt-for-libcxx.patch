@@ -1,0 +1,12 @@
+diff --git a/src/third_party/fmt/dist/include/fmt/format.h b/src/third_party/fmt/dist/include/fmt/format.h
+index 50e571442..17a6ebdc3 100644
+--- a/src/third_party/fmt/dist/include/fmt/format.h
++++ b/src/third_party/fmt/dist/include/fmt/format.h
+@@ -45,6 +45,7 @@
+ #  include <cstddef>  // std::byte
+ #  include <cstdint>  // uint32_t
+ #  include <cstring>  // std::memcpy
++#  include <cstdlib>  // malloc, free: _LIBCPP_REMOVE_TRANSITIVE_INCLUDES above stops libc++ providing them
+ #  include <limits>   // std::numeric_limits
+ #  include <new>      // std::bad_alloc
+ #  if defined(__GLIBCXX__) && !defined(_GLIBCXX_USE_DUAL_ABI)
