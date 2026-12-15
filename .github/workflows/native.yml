@@ -217,6 +217,11 @@ jobs:
           test -s stage/libembedded_mongodb_native.so \
             || { echo 'reused artifact has no library' >&2; ls -R . | head -40 >&2; exit 1; }
           chmod 0644 stage/libembedded_mongodb_native.so
+          if [ -n "${{ matrix.container }}" ]; then
+            test -s stage/libembedded_mongodb_native.a \
+              || { echo 'reused artifact has no static engine' >&2; exit 1; }
+            chmod 0644 stage/libembedded_mongodb_native.a
+          fi
           mkdir -p dist
           echo "reused $(wc -c < stage/libembedded_mongodb_native.so) bytes from run ${{ inputs.reuse_run }}"
 
@@ -300,6 +305,24 @@ jobs:
           cp -L "$out_dir/libembedded_mongodb_native.so" stage/libembedded_mongodb_native.so
           chmod 0644 stage/libembedded_mongodb_native.so
           echo "out_dir=$out_dir" >> "$GITHUB_OUTPUT"
+
+          # The static engine (feature `static`, native/static_engine.bzl), for the glibc
+          # targets only. Same Bazel output base, so the compile above is reused and only its
+          # partial links run -- one of them a single-process LTO of the whole engine, which
+          # takes the better part of half an hour.
+          if [ -n "${{ matrix.container }}" ]; then
+            $build_in cargo build --release -vv -p embedded-mongodb-sys --features static \
+              --message-format=json > build-static.jsonl
+            static_out_dir=$(jq -Rr 'fromjson?
+                                    | select(.reason=="build-script-executed")
+                                    | select(.package_id | test("embedded-mongodb-sys"))
+                                    | .out_dir' build-static.jsonl | tail -1)
+            test -n "$static_out_dir" \
+              || { echo 'could not locate the static build OUT_DIR' >&2; exit 1; }
+            # A copy, not a symlink: build.rs copies an archive into OUT_DIR.
+            cp "$static_out_dir/libembedded_mongodb_native.a" stage/libembedded_mongodb_native.a
+            chmod 0644 stage/libembedded_mongodb_native.a
+          fi
 
           # Only Linux, and only because the notices step needs it. On macOS build.rs copies
           # the library into OUT_DIR instead of symlinking -- it has to, in order to rewrite
@@ -557,6 +580,12 @@ jobs:
           ( cd dist && sha256sum "libembedded_mongodb_native-${{ matrix.target }}.so" ) \
             > "dist/${{ matrix.target }}.sha256"
           printf '%s' "${{ steps.floor.outputs.glibc_min }}" > "dist/${{ matrix.target }}.glibc"
+          if [ -f stage/libembedded_mongodb_native.a ]; then
+            cp stage/libembedded_mongodb_native.a \
+               "dist/libembedded_mongodb_native-${{ matrix.target }}.a"
+            ( cd dist && sha256sum "libembedded_mongodb_native-${{ matrix.target }}.a" ) \
+              > "dist/${{ matrix.target }}.a.sha256"
+          fi
 
       - name: Assemble the third-party notices
         # x86_64 Linux only: the notices ship once, and this is the widest link. cpptrace and
@@ -585,6 +614,7 @@ jobs:
           path: |
             dist/
             stage/libembedded_mongodb_native.so
+            stage/libembedded_mongodb_native.a
             stage/link.params
           if-no-files-found: warn
           retention-days: 7
@@ -650,7 +680,8 @@ jobs:
           # dash in the pattern: it matches the per-target copies in dist/ and never
           # stage/libembedded_mongodb_native.so.
           find artifacts -type f \
-            \( -name 'libembedded_mongodb_native-*.so' -o -name '*.sha256' \
+            \( -name 'libembedded_mongodb_native-*.so' -o -name 'libembedded_mongodb_native-*.a' \
+               -o -name '*.sha256' \
                -o -name '*.glibc' -o -name 'THIRD-PARTY-NOTICES' \) \
             -exec mv -t dist/ {} +
           # Five targets, each contributing a library and a digest -- and a glibc floor for
@@ -658,6 +689,9 @@ jobs:
           # artifact was missing or a name changed.
           libraries=$(ls dist/libembedded_mongodb_native-*.so | wc -l)
           test "$libraries" -eq 5 || { echo "expected 5 libraries, found $libraries" >&2; exit 1; }
+          # And a static engine for each of the two glibc targets.
+          archives=$(ls dist/libembedded_mongodb_native-*.a | wc -l)
+          test "$archives" -eq 2 || { echo "expected 2 static engines, found $archives" >&2; exit 1; }
           test -s dist/THIRD-PARTY-NOTICES || { echo 'no THIRD-PARTY-NOTICES' >&2; exit 1; }
           # The licence, the modification notice and the directions to the corresponding
           # source travel with the object code. Flat files rather than an archive, so the
@@ -671,18 +705,22 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
-          expected=$(cd dist && ls libembedded_mongodb_native-*.so | sort)
+          expected=$(cd dist && ls libembedded_mongodb_native-*.so libembedded_mongodb_native-*.a | sort)
           if gh release view "$TAG" --json assets -q '.assets[].name' > have.txt 2>/dev/null; then
-            if [ "$(grep '^libembedded_mongodb_native-.*\.so$' have.txt | sort)" = "$expected" ]; then
+            if [ "$(grep -E '^libembedded_mongodb_native-.*\.(so|a)$' have.txt | sort)" = "$expected" ]; then
               # A re-run after a lost push race. The build is not byte-reproducible, so reuse
               # the bytes already published rather than uploading freshly built ones under a
               # tag someone may already have downloaded.
               echo "release $TAG is already complete; taking its assets"
-              rm -f dist/libembedded_mongodb_native-*.so
-              gh release download "$TAG" -D dist -p 'libembedded_mongodb_native-*.so' --clobber
+              rm -f dist/libembedded_mongodb_native-*.so dist/libembedded_mongodb_native-*.a
+              gh release download "$TAG" -D dist -p 'libembedded_mongodb_native-*' --clobber
               ( cd dist && for library in libembedded_mongodb_native-*.so; do
                   target=${library#libembedded_mongodb_native-}; target=${target%.so}
                   sha256sum "$library" > "$target.sha256"
+                done
+                for archive in libembedded_mongodb_native-*.a; do
+                  target=${archive#libembedded_mongodb_native-}; target=${target%.a}
+                  sha256sum "$archive" > "$target.a.sha256"
                 done )
             else
               echo "release $TAG exists with different assets; refusing to overwrite" >&2
@@ -694,7 +732,8 @@ jobs:
             # nothing -- whoever could replace one could replace both -- and shipping it
             # invites someone to trust it instead of the copy committed in prebuilt.rs.
             gh release create "$TAG" \
-              dist/libembedded_mongodb_native-*.so dist/LICENSE dist/NOTICE \
+              dist/libembedded_mongodb_native-*.so dist/libembedded_mongodb_native-*.a \
+              dist/LICENSE dist/NOTICE \
               dist/THIRD-PARTY-NOTICES --title "native $TAG" \
               --notes "Prebuilt embedded MongoDB engine. NOTICE names the upstream commit, the applied patches and the licensing terms."
           fi
