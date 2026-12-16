@@ -11,7 +11,7 @@
 const RELEASE_TAG: &str = "native-f111f99c05fe";
 /// Repository commit CI built them from. `build.rs` compares this checkout's native inputs
 /// against it and refuses to use a library that no longer matches.
-const SOURCE_COMMIT: &str = "bffeb955edf353a7b329143e64f0569aa5102ab8";
+const SOURCE_COMMIT: &str = "9db848284dae697afb096ac16282644d0dc87461";
 const BASE_URL: &str = "https://github.com/jeroenvervaeke/embedded-mongo/releases/download";
 
 static PREBUILT: &[Prebuilt] = &[

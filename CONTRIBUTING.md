@@ -184,6 +184,29 @@ want a machine with cores to spare. `./scripts/python` runs either kind against 
 `prebuilt.rs` is `@generated`. Never edit it by hand; the generator recomputes every digest
 from the library itself rather than trusting the sidecar that came with it.
 
+**After squash-merging a PR that published an engine**, master's manifest names a
+`SOURCE_COMMIT` that only exists on the PR branch, so `prebuilt-freshness` fails on master.
+Point it at the squash commit in a follow-up PR; no rebuild and no republish is needed:
+
+1. Check that the squash commit has the same engine inputs as the commit the release was
+   built from. Both must print the release's key (the `native-<key>` tag); this is the
+   computation `native.yml` tags with:
+
+   ```sh
+   for c in <old SOURCE_COMMIT> <squash commit>; do
+     git ls-tree $c -- patches embedded-mongodb-sys/native embedded-mongodb-sys/build_native.rs \
+       embedded-mongodb-sys/build_android.rs mongo | sha256sum | cut -c1-12
+   done
+   ```
+
+2. Download the release's libraries into an empty directory
+   (`gh release download <tag> -p 'libembedded_mongodb_native-*.so' -D <dir>`), write a `<target>.sha256`
+   (`sha256sum` output) beside each, and a `<target>.glibc` holding the floor the current
+   manifest gives each Linux target.
+3. `scripts/write-prebuilt-manifest <tag> <full squash commit> <dir>`. The diff must be the
+   `SOURCE_COMMIT` line alone; any other change means the published bytes differ from what
+   the manifest promised.
+
 The manifest commit is pushed by a GitHub App, not with `GITHUB_TOKEN`. A push made with
 `GITHUB_TOKEN` never triggers another workflow run, so `ci.yml` never saw that commit — the
 least-reviewed commit in the repository — until somebody pushed again. An app's push is an
