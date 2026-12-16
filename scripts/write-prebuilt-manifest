@@ -3,9 +3,9 @@
 #
 #   scripts/write-prebuilt-manifest <release-tag> <source-commit> <dist-dir>
 #
-# <dist-dir> holds one libembedded_mongodb_native-<target>.so per published target, each
-# with a <target>.sha256 sidecar in sha256sum format and an optional <target>.glibc holding
-# the minimum host glibc as "<major>.<minor>". The publish job runs this; run it by hand to
+# <dist-dir> holds one libembedded_mongodb_native-<target>.so per published target and a .a
+# beside it where there is a static engine, each with an <asset>.sha256 sidecar in sha256sum
+# format, and an optional <target>.glibc holding the minimum host glibc as "<major>.<minor>". The publish job runs this; run it by hand to
 # recover a manifest for a release that was published without one.
 set -eu
 
@@ -55,12 +55,13 @@ EOF
 found=0
 # Sorted, so an unchanged set of assets regenerates byte-identically and the commit-back is
 # a no-op rather than a reordering.
-for library in $(ls "$dist"/libembedded_mongodb_native-*.so | sort); do
+for library in $(find "$dist" -maxdepth 1 -name 'libembedded_mongodb_native-*.so' \
+                     -o -maxdepth 1 -name 'libembedded_mongodb_native-*.a' | sort); do
     asset=$(basename "$library")
     target=${asset#libembedded_mongodb_native-}
-    target=${target%.so}
+    target=${target%.*}
 
-    checksum_file="$dist/$target.sha256"
+    checksum_file="$dist/$asset.sha256"
     if [ ! -f "$checksum_file" ]; then
         echo "missing $checksum_file for $asset" >&2
         exit 1
@@ -103,11 +104,11 @@ EOF
 done
 
 if [ "$found" -eq 0 ]; then
-    echo "no libembedded_mongodb_native-*.so found in $dist" >&2
+    echo "no libembedded_mongodb_native-* library found in $dist" >&2
     exit 1
 fi
 
 echo '];' >> "$temporary"
 mv "$temporary" "$manifest"
 trap - EXIT
-echo "wrote $manifest: $found target(s) for $tag"
+echo "wrote $manifest: $found libraries for $tag"

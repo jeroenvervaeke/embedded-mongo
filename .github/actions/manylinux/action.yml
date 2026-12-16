@@ -1,0 +1,35 @@
+name: manylinux container
+description: >-
+  Prepares a job that runs inside a manylinux image: the tools the runner image has and this
+  one lacks, and the compiler environment an engine build needs. Needs the repository checked
+  out.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        dnf install -y -q jq
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+          | sh -s -- -y --profile minimal --default-toolchain none
+        # The job runs as root on a checkout the runner's user owns, which git refuses to read.
+        # build.rs would then skip comparing this checkout with the published engine.
+        git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        git config --global --add safe.directory "$GITHUB_WORKSPACE/mongo"
+        {
+          echo "$HOME/.cargo/bin"
+          # The image keeps every CPython out of PATH.
+          echo /opt/python/cp313-cp313/bin
+        } >> "$GITHUB_PATH"
+        # MongoDB's toolchain takes ar from /usr/bin unless told otherwise. That one predates
+        # this compiler and leaves its LTO objects out of the archive index, so the engine's
+        # link fails with undefined symbols.
+        {
+          echo "CC=$(command -v gcc)"
+          echo "CXX=$(command -v g++)"
+          echo "AR=$(command -v ar)"
+          # Prefix for running the tests. File permissions do not apply to root, and the suite
+          # refuses to run its unwritable-directory tests where they do not.
+          echo 'ENFORCE_PERMISSIONS=setpriv --bounding-set=-dac_override,-dac_read_search'
+        } >> "$GITHUB_ENV"

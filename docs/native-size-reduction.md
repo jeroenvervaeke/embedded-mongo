@@ -408,7 +408,7 @@ gh workflow run native.yml --ref <branch> -f publish=true
 
 That builds all four targets, asserts each library's size against a per-target band, checks
 the Linux ones carry no `GLIBCXX`, `CXXABI` or `GCC_` version needs and no glibc requirement
-above 2.39, runs the test suite against the fresh library, publishes a release, and commits
+above 2.28, runs the test suite against the fresh library, publishes a release, and commits
 the regenerated manifest. The band in `.github/workflows/native.yml` is what turns a size
 regression into a failed build rather than a surprise, so a change that legitimately moves
 the number has to move the band with it.
@@ -439,8 +439,12 @@ which is worth about 160 KB on its own, so this does not chain to the byte eithe
 Note that the published libraries link the C++ runtime statically
 (`-static-libstdc++ -static-libgcc`). Every figure in this document predates that, so a
 published library is larger than the table below by whatever `libstdc++.a` contributes.
-Otherwise the floor would be set by whichever compiler the CI image happens to ship, and GCC
-14 already emits the highest `GLIBCXX` version manylinux_2_39 permits.
+Otherwise every consumer would need a libstdc++ as new as the compiler CI uses, and no
+distribution with glibc 2.28 ships one.
+
+They also no longer pack their relative relocations, the `pack-relative-relocs` row above. A
+library that does needs glibc 2.36 to load, and the published ones promise 2.28. That gives
+back about 3.5 MB.
 
 ## Reproducing
 
@@ -465,7 +469,6 @@ bazel build @mongot_localdev//:libembedded_mongodb_native.so \
   --features=-linker_lld --features=-default_linker_lld \
   --features=-supports_start_end_lib \
   --linkopt=-Wl,-z,defs,--strip-all --linkopt=-Wl,--gc-sections \
-  --linkopt=-Wl,-z,pack-relative-relocs \
   --config=native_toolchain --compiler_type=gcc \
   --//bazel/config:allocator=system --disable_warnings_as_errors=True \
   --copt=-include --copt=sys/syscall.h --copt=-fPIC

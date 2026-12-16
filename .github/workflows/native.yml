@@ -37,6 +37,10 @@ concurrency:
 
 jobs:
   build:
+    name: build (${{ matrix.target }})
+    permissions:
+      contents: read
+      actions: read # To take an earlier run's artifacts, for reuse_run.
     strategy:
       fail-fast: false
       matrix:
@@ -44,15 +48,21 @@ jobs:
           # Anchored on docs/native-size-reduction.md: the patched Linux library is
           # 33,139,904 bytes and the same build without the patches is 44,885,600, so a
           # single wide band would pass the exact artifact it exists to reject. Static
-          # libstdc++ adds roughly 2.4 MB on top.
+          # libstdc++ adds roughly 2.4 MB on top, and so do relocations that are not packed:
+          # DT_RELR would save about 3.5 MB, but needs glibc 2.36 to load.
+          #
+          # Both build and test in manylinux_2_28, which is what makes glibc 2.28 the oldest
+          # one the published engine runs on. Privileged for the swap file below.
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
+            container: { image: "quay.io/pypa/manylinux_2_28_x86_64:2026.12.11-1", options: --privileged }
             min_size: 30000000
-            max_size: 40000000
+            max_size: 43000000
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
+            container: { image: "quay.io/pypa/manylinux_2_28_aarch64:2026.12.11-1", options: --privileged }
             min_size: 30000000
-            max_size: 42000000
+            max_size: 46000000
           # macOS gets neither LTO nor the version script -- native/BUILD.bazel gates both on
           # @platforms//os:linux -- so it cannot share a band. Start wide, record the real
           # figure on the first green run, then tighten. The ceiling's real job here is
@@ -83,9 +93,17 @@ jobs:
             min_size: 35000000
             max_size: 60000000
     runs-on: ${{ matrix.runner }}
+    # Empty for the other targets, which then run on the runner itself.
+    container: ${{ matrix.container }}
     timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
+
+      - if: matrix.container
+        uses: ./.github/actions/manylinux
 
       - name: Make room for the build
         if: inputs.reuse_run == ''
@@ -101,15 +119,15 @@ jobs:
             # 143, which is what an out-of-memory kill looks like from inside a job: the
             # whole-program LTO phase runs after every object is compiled, and its peak lands
             # near this runner's 16 GB. Swap is free here and absorbs the spike.
-            # A second swapfile, not /swapfile: the image already ships one and has it
-            # active, so writing to that path fails with 'fallocate failed: Text file busy'.
-            if ! swapon --show=NAME --noheadings | grep -qx /swapfile-ci; then
-              sudo fallocate -l 24G /swapfile-ci \
-                || sudo dd if=/dev/zero of=/swapfile-ci bs=1M count=24576 status=none
-              sudo chmod 600 /swapfile-ci
-              sudo mkswap /swapfile-ci > /dev/null
-              sudo swapon /swapfile-ci
-            fi
+            # In RUNNER_TEMP because a container's own file system cannot hold a swap file,
+            # and that directory is the runner's disk in both cases. Root needs no sudo, and
+            # the container has none.
+            as_root=''; [ "$(id -u)" = 0 ] || as_root=sudo
+            swapfile=$RUNNER_TEMP/swapfile-ci
+            $as_root fallocate -l 24G "$swapfile"
+            $as_root chmod 600 "$swapfile"
+            $as_root mkswap "$swapfile" > /dev/null
+            $as_root swapon "$swapfile"
             # Fail here rather than three hours later: without the extra swap this build is
             # expected to be killed during the whole-program LTO phase.
             total=$(free -g | awk '/^Swap:/ {print $2}')
@@ -120,7 +138,8 @@ jobs:
           df -h
           if [ "${{ runner.os }}" = Linux ]; then free -h; fi
 
-      - uses: actions/setup-python@v5
+      - if: '!matrix.container'
+        uses: actions/setup-python@v5
         with:
           python-version: '3.13'
 
@@ -144,12 +163,14 @@ jobs:
           # silently re-downloads the pinned Bazel fork every run. python3-venv and uv are
           # here because mongo's bazelisk wrapper hook runs `uv sync` from PyPI on every cold
           # invocation, which is a network bootstrap on the critical path of a long job.
+          # The key names the container because that venv points at the interpreter that made
+          # it, which does not exist outside.
           path: |
             ~/.cache/bazelisk
             ~/Library/Caches/bazelisk
             ~/.cache/uv
             mongo/python3-venv
-          key: bazel-bootstrap-${{ matrix.target }}-${{ hashFiles('mongo/.bazelversion', 'mongo/.bazeliskrc', 'mongo/MODULE.bazel.lock', 'mongo/uv.lock') }}
+          key: bazel-bootstrap-${{ matrix.target }}-${{ matrix.container && 'manylinux_2_28-' || '' }}${{ hashFiles('mongo/.bazelversion', 'mongo/.bazeliskrc', 'mongo/MODULE.bazel.lock', 'mongo/uv.lock') }}
 
       - name: Install MongoDB's Bazel
         if: inputs.reuse_run == ''
@@ -170,16 +191,23 @@ jobs:
         # iterated in minutes instead of hours. The submodule is still checked out above,
         # because the notices need the vendored licence texts.
         if: inputs.reuse_run != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
+        uses: actions/download-artifact@v4
+        with:
+          name: native-${{ matrix.target }}
+          run-id: ${{ inputs.reuse_run }}
+          github-token: ${{ github.token }}
+
+      - name: Check the reused build
+        if: inputs.reuse_run != ''
         run: |
           set -euo pipefail
-          gh run download "${{ inputs.reuse_run }}" \
-            --repo "${{ github.repository }}" \
-            --name "native-${{ matrix.target }}" --dir .
           test -s stage/libembedded_mongodb_native.so \
             || { echo 'reused artifact has no library' >&2; ls -R . | head -40 >&2; exit 1; }
-          chmod 0644 stage/libembedded_mongodb_native.so
+          if [ -n "${{ matrix.container && 'static' }}" ]; then
+            test -s stage/libembedded_mongodb_native.a \
+              || { echo 'reused artifact has no static engine' >&2; exit 1; }
+          fi
+          chmod 0644 stage/libembedded_mongodb_native.*
           mkdir -p dist
           echo "reused $(wc -c < stage/libembedded_mongodb_native.so) bytes from run ${{ inputs.reuse_run }}"
 
@@ -202,16 +230,12 @@ jobs:
           EMBEDDED_MONGODB_BAZEL_JOBS: ${{ runner.os == 'macOS' && '3' || '4' }}
         run: |
           set -euo pipefail
-          # The Android toolchain is already in the environment; the step above put it
-          # there. Everything else compiles for the host.
+          # The Android and manylinux toolchains are already in the environment; the steps
+          # above put them there. Everything but Android compiles for the host.
           cargo_target=''
           if [ -n "${{ matrix.android }}" ]; then
             cargo_target="--target ${{ matrix.target }}"
-          elif [ "${{ runner.os }}" = Linux ]; then
-            # The image ships 12, 13 and 14; unsuffixed gcc is 13, below mongo's 14.2 floor,
-            # while manylinux_2_39 tolerates at most 14. Exactly one usable version.
-            export CC=gcc-14 CXX=g++-14
-          else
+          elif [ "${{ runner.os }}" = macOS ]; then
             export CC=clang CXX=clang++
           fi
 
@@ -245,19 +269,30 @@ jobs:
           # build script's emitted lines onto stdout, interleaved with the JSON: piping that
           # into jq killed jq on the first one two minutes in, and pipefail then failed the
           # step 2h40m later when cargo finally exited -- after a build that had succeeded.
-          cargo build --release -vv -p embedded-mongodb-sys $cargo_target \
-            --message-format=json > build.jsonl
+          build_engine() { # <file name> [cargo arguments...]
+            local library=$1
+            shift
+            cargo build --release -vv -p embedded-mongodb-sys $cargo_target "$@" \
+              --message-format=json > build.jsonl
 
-          # fromjson? skips those interleaved lines instead of dying on them.
-          out_dir=$(jq -Rr 'fromjson?
-                           | select(.reason=="build-script-executed")
-                           | select(.package_id | test("embedded-mongodb-sys"))
-                           | .out_dir' build.jsonl | tail -1)
-          test -n "$out_dir" || { echo 'could not locate the sys crate OUT_DIR' >&2; exit 1; }
+            # fromjson? skips those interleaved lines instead of dying on them.
+            out_dir=$(jq -Rr 'fromjson?
+                             | select(.reason=="build-script-executed")
+                             | select(.package_id | test("embedded-mongodb-sys"))
+                             | .out_dir' build.jsonl | tail -1)
+            test -n "$out_dir" || { echo 'could not locate the sys crate OUT_DIR' >&2; exit 1; }
 
-          # -L: on Linux the entry in OUT_DIR is a symlink into the output base.
-          cp -L "$out_dir/libembedded_mongodb_native.so" stage/libembedded_mongodb_native.so
-          chmod 0644 stage/libembedded_mongodb_native.so
+            # -L: on Linux the entry in OUT_DIR is a symlink into the output base.
+            cp -L "$out_dir/$library" "stage/$library"
+            chmod 0644 "stage/$library"
+          }
+
+          # The static engine first, so that out_dir and the link params below are the shared
+          # one's. Both are linked from the same compiled objects.
+          if [ -n "${{ matrix.container && 'static' }}" ]; then
+            build_engine libembedded_mongodb_native.a --features static
+          fi
+          build_engine libembedded_mongodb_native.so
           echo "out_dir=$out_dir" >> "$GITHUB_OUTPUT"
 
           # Only Linux, and only because the notices step needs it. On macOS build.rs copies
@@ -276,7 +311,8 @@ jobs:
             execroot=${real%%/bazel-out/*}
             echo "library:  $real"
             echo "execroot: $execroot"
-            params=$(find "$(dirname "$real")" -maxdepth 1 -name '*.params' -type f 2>/dev/null \
+            params=$(find "$(dirname "$real")" -maxdepth 1 \
+                     -name 'libembedded_mongodb_native.so*.params' -type f 2>/dev/null \
                      | head -1 || true)
             [ -n "$params" ] || params=$(find "$execroot/bazel-out" \
                      -name 'libembedded_mongodb_native.so*.params' -type f 2>/dev/null \
@@ -325,25 +361,19 @@ jobs:
         if: runner.os == 'Linux' && !matrix.android
         run: |
           set -euo pipefail
-          # maturin will not catch this. It keeps the requested manylinux tag when no policy
-          # satisfies the library, so a bad wheel installs cleanly and dies at import.
-          needs=$(readelf --wide -V stage/libembedded_mongodb_native.so \
-                  | grep -oE 'Name: [A-Z_]+_[A-Za-z0-9_.]+' | sed 's/^Name: //' | sort -u)
-          echo "$needs"
+          lib=stage/libembedded_mongodb_native.so
           # -static-libstdc++ -static-libgcc should have removed these entirely.
-          ! grep -qE '^(GLIBCXX|CXXABI|GCC)_' <<<"$needs" \
+          ! readelf --wide -V "$lib" | grep -E 'Name: (GLIBCXX|CXXABI|GCC)_' \
             || { echo 'the C++ runtime is still dynamically linked' >&2; exit 1; }
-          # Fail on anything unrecognised rather than quietly ignoring it.
-          # Three-component versions are real: GLIBC_2.2.5, GLIBC_2.3.2, GLIBC_2.3.4 all
-          # appear on x86_64. aarch64 has none of them, its ABI baseline being 2.17, which
-          # is why only the x86_64 leg failed this check.
-          unknown=$(grep -vE '^GLIBC_(2\.[0-9]+(\.[0-9]+)?|ABI_DT_RELR)$' <<<"$needs" || true)
-          test -z "$unknown" || { echo "unrecognised version needs: $unknown" >&2; exit 1; }
-          max=$(grep -oE '^GLIBC_2\.[0-9]+(\.[0-9]+)?$' <<<"$needs" | sort -uV | tail -1)
-          test "$(printf '%s\nGLIBC_2.39\n' "$max" | sort -uV | tail -1)" = 'GLIBC_2.39' \
-            || { echo "glibc floor $max is above GLIBC_2.39" >&2; exit 1; }
-          echo "glibc floor: $max"
-          echo "glibc_min=${max#GLIBC_}" >> "$GITHUB_OUTPUT"
+          # A library needed without a symbol version says nothing in the check after this one,
+          # and still has to exist on the machine that loads the engine.
+          readelf -d "$lib" | grep NEEDED
+          ! readelf -d "$lib" | grep NEEDED \
+              | grep -vE '\[(lib(c|m|dl|rt|pthread|resolv)\.so\.[0-9]+|ld-linux-.*)\]' \
+            || { echo 'the engine needs a library that is not part of glibc' >&2; exit 1; }
+          glibc_min=$(./scripts/check-glibc-floor 2.28 "$lib")
+          echo "glibc floor: $glibc_min"
+          echo "glibc_min=$glibc_min" >> "$GITHUB_OUTPUT"
 
       - name: Check the Android library against bionic
         if: matrix.android
@@ -412,7 +442,16 @@ jobs:
         run: |
           # Nothing above opens the library. A size band and a symbol table do not prove the
           # engine initialises, and a linked-but-dead blob is a real failure mode here.
-          cargo test --release --all-targets
+          cargo test --release --all-targets --no-run
+          $ENFORCE_PERMISSIONS cargo test --release --all-targets # Unset outside the container.
+
+      - name: Smoke test -- link the static engine and run the suite
+        if: matrix.container
+        env:
+          EMBEDDED_MONGODB_NATIVE_LIB_DIR: ${{ github.workspace }}/stage
+        run: |
+          cargo test --release --all-targets --features static --no-run
+          $ENFORCE_PERMISSIONS cargo test --release --all-targets --features static
 
       - name: Smoke test -- run the suite on an Android emulator
         # x86_64 only. The emulator runs arm64 images through full-system emulation, which
@@ -513,10 +552,11 @@ jobs:
       - name: Stage the release assets
         run: |
           set -euo pipefail
-          cp stage/libembedded_mongodb_native.so \
-             "dist/libembedded_mongodb_native-${{ matrix.target }}.so"
-          ( cd dist && sha256sum "libembedded_mongodb_native-${{ matrix.target }}.so" ) \
-            > "dist/${{ matrix.target }}.sha256"
+          for library in stage/libembedded_mongodb_native.*; do
+            asset=libembedded_mongodb_native-${{ matrix.target }}.${library##*.}
+            cp "$library" "dist/$asset"
+            ( cd dist && sha256sum "$asset" > "$asset.sha256" )
+          done
           printf '%s' "${{ steps.floor.outputs.glibc_min }}" > "dist/${{ matrix.target }}.glibc"
 
       - name: Assemble the third-party notices
@@ -545,7 +585,7 @@ jobs:
           name: native-${{ matrix.target }}
           path: |
             dist/
-            stage/libembedded_mongodb_native.so
+            stage/libembedded_mongodb_native.*
             stage/link.params
           if-no-files-found: warn
           retention-days: 7
@@ -611,14 +651,16 @@ jobs:
           # dash in the pattern: it matches the per-target copies in dist/ and never
           # stage/libembedded_mongodb_native.so.
           find artifacts -type f \
-            \( -name 'libembedded_mongodb_native-*.so' -o -name '*.sha256' \
+            \( -name 'libembedded_mongodb_native-*' \
                -o -name '*.glibc' -o -name 'THIRD-PARTY-NOTICES' \) \
             -exec mv -t dist/ {} +
-          # Five targets, each contributing a library and a digest -- and a glibc floor for
-          # the three built against glibc -- plus one notices file. Anything else means an
+          # Five targets, each contributing a library and a digest, and the two built against
+          # glibc a static engine as well, plus one notices file. Anything else means an
           # artifact was missing or a name changed.
           libraries=$(ls dist/libembedded_mongodb_native-*.so | wc -l)
           test "$libraries" -eq 5 || { echo "expected 5 libraries, found $libraries" >&2; exit 1; }
+          archives=$(ls dist/libembedded_mongodb_native-*.a | wc -l)
+          test "$archives" -eq 2 || { echo "expected 2 static engines, found $archives" >&2; exit 1; }
           test -s dist/THIRD-PARTY-NOTICES || { echo 'no THIRD-PARTY-NOTICES' >&2; exit 1; }
           # The licence, the modification notice and the directions to the corresponding
           # source travel with the object code. Flat files rather than an archive, so the
@@ -632,18 +674,17 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
-          expected=$(cd dist && ls libembedded_mongodb_native-*.so | sort)
+          expected=$(cd dist && ls libembedded_mongodb_native-*.so libembedded_mongodb_native-*.a | sort)
           if gh release view "$TAG" --json assets -q '.assets[].name' > have.txt 2>/dev/null; then
-            if [ "$(grep '^libembedded_mongodb_native-.*\.so$' have.txt | sort)" = "$expected" ]; then
+            if [ "$(grep '^libembedded_mongodb_native-' have.txt | sort)" = "$expected" ]; then
               # A re-run after a lost push race. The build is not byte-reproducible, so reuse
               # the bytes already published rather than uploading freshly built ones under a
               # tag someone may already have downloaded.
               echo "release $TAG is already complete; taking its assets"
-              rm -f dist/libembedded_mongodb_native-*.so
-              gh release download "$TAG" -D dist -p 'libembedded_mongodb_native-*.so' --clobber
-              ( cd dist && for library in libembedded_mongodb_native-*.so; do
-                  target=${library#libembedded_mongodb_native-}; target=${target%.so}
-                  sha256sum "$library" > "$target.sha256"
+              rm -f dist/libembedded_mongodb_native-*
+              gh release download "$TAG" -D dist -p 'libembedded_mongodb_native-*'
+              ( cd dist && for library in libembedded_mongodb_native-*; do
+                  sha256sum "$library" > "$library.sha256"
                 done )
             else
               echo "release $TAG exists with different assets; refusing to overwrite" >&2
@@ -655,7 +696,8 @@ jobs:
             # nothing -- whoever could replace one could replace both -- and shipping it
             # invites someone to trust it instead of the copy committed in prebuilt.rs.
             gh release create "$TAG" \
-              dist/libembedded_mongodb_native-*.so dist/LICENSE dist/NOTICE \
+              dist/libembedded_mongodb_native-*.so dist/libembedded_mongodb_native-*.a \
+              dist/LICENSE dist/NOTICE \
               dist/THIRD-PARTY-NOTICES --title "native $TAG" \
               --notes "Prebuilt embedded MongoDB engine. NOTICE names the upstream commit, the applied patches and the licensing terms."
           fi
@@ -728,6 +770,8 @@ jobs:
       # No submodule: proving the download path needs no engine source.
       - if: '!matrix.target'
         run: cargo test --release --all-targets
+      - if: runner.os == 'Linux' && !matrix.target
+        run: cargo test --release --all-targets --features static
       - if: matrix.target
         uses: ./.github/actions/android-ndk
         with:

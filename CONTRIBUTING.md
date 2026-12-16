@@ -34,15 +34,16 @@ static PREBUILT: &[Prebuilt] = &[
     Prebuilt {
         target: "x86_64-unknown-linux-gnu",
         asset: "libembedded_mongodb_native-x86_64-unknown-linux-gnu.so",
-        sha256: "…", size: 34_525_944, glibc_min: Some((2, 38)),
+        sha256: "…", size: 34_525_944, glibc_min: Some((2, 28)),
     },
     …
 ];
 ```
 
-`TARGET` picks the row, `RELEASE_TAG` and `asset` build the URL, and `sha256` is the expected
-digest. So the commit you check out decides which release and which exact bytes you get —
-old commits keep resolving to the release they shipped with, forever.
+`TARGET` picks the row, together with the `static` feature: a `*-linux-gnu` target has a second
+row, for the `.a` that feature links. `RELEASE_TAG` and `asset` build the URL, and `sha256` is
+the expected digest. So the commit you check out decides which release and which exact bytes
+you get — old commits keep resolving to the release they shipped with, forever.
 
 **The digest comes from git, never from the network.** No `.sha256` is published beside the
 binaries, deliberately: a digest sitting next to the file it describes proves nothing, since
@@ -86,8 +87,8 @@ at load.
 
 | what | where | key |
 | --- | --- | --- |
-| Downloaded library | `ci.yml`, every job that builds Rust | `native-lib-<target>-<hash of prebuilt.rs>` |
-| Bazel bootstrap | `native.yml` build jobs | `bazel-bootstrap-<target>-<hash of .bazelversion, .bazeliskrc, MODULE.bazel.lock, uv.lock>` |
+| Downloaded library | `ci.yml`, every job that builds Rust | `native-lib-<target>-[manylinux_2_28-]<hash of prebuilt.rs>`, `native-static-…` for the `.a` |
+| Bazel bootstrap | `native.yml` build jobs | `bazel-bootstrap-<target>-[manylinux_2_28-]<hash of .bazelversion, .bazeliskrc, MODULE.bazel.lock, uv.lock>` |
 
 The bootstrap cache holds bazelisk, the uv cache and `mongo/python3-venv`. It exists because
 `.bazelversion` pins a MongoDB *fork* of Bazel that ordinary bazelisk cannot resolve, and
@@ -159,11 +160,25 @@ the work in object form under the SSPL — neither belongs on a push trigger. Om
 `publish` gives a build-and-validate run across every target that publishes nothing, which is
 what to use for a dry run.
 
+### The Linux builds
+
+The two `*-linux-gnu` targets are built and tested inside a `manylinux_2_28` image, and so are
+the wheel and the Node addon. A library needs at least the glibc it was linked against, and
+the C++ runtime linked into it needs the one *it* was compiled against, so no compiler flag on
+a newer distribution gives the same result. The image pairs glibc 2.28 with a compiler that
+MongoDB supports. `.github/actions/manylinux` holds what it needs on top, and
+`scripts/check-glibc-floor` reads the floor back out of the finished file.
+
+Both linkages come from the same compiled objects. `native/static_engine.bzl` links them into
+one object file, and `native/seal_static_engine.sh` adds the C++ runtime to that object and
+hides everything but the entry points. The script fails the build when the symbols left are not
+exactly the functions `embedded_mongodb_native.h` declares.
+
 ### What it does, all of it automatically
 
 1. **build**, one job per target, from the pinned submodule with the patches applied. Then,
    before anything is published: a per-target size band, an ELF version-need check on Linux
-   (no `GLIBCXX`/`CXXABI`/`GCC_`, glibc no higher than 2.39), the Mach-O identity and
+   (no `GLIBCXX`/`CXXABI`/`GCC_`, glibc no higher than 2.28), the Mach-O identity and
    signature on macOS, and a smoke test that loads the library and runs the whole suite.
    Android is checked against the NDK's own bionic stubs instead — every imported symbol has
    to resolve at the pinned API level, which is what a shared library never proves at link
@@ -200,7 +215,7 @@ Point it at the squash commit in a follow-up PR; no rebuild and no republish is 
    ```
 
 2. Download the release's libraries into an empty directory
-   (`gh release download <tag> -p 'libembedded_mongodb_native-*.so' -D <dir>`), write a `<target>.sha256`
+   (`gh release download <tag> -p 'libembedded_mongodb_native-*' -D <dir>`), write an `<asset>.sha256`
    (`sha256sum` output) beside each, and a `<target>.glibc` holding the floor the current
    manifest gives each Linux target.
 3. `scripts/write-prebuilt-manifest <tag> <full squash commit> <dir>`. The diff must be the

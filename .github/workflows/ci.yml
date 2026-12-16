@@ -143,21 +143,81 @@ jobs:
       - if: '!matrix.cross'
         run: cargo run --release --example basic
 
+  # The `static` feature, on both ends of what a program linking the engine may be built with:
+  # the oldest glibc it supports, and a toolchain newer than the one that made the archive.
+  static:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, container: 'quay.io/pypa/manylinux_2_28_x86_64:2026.12.11-1' }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, container: 'quay.io/pypa/manylinux_2_28_aarch64:2026.12.11-1' }
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # build.rs needs SOURCE_COMMIT to check the library it downloads.
+      - if: matrix.container
+        uses: ./.github/actions/manylinux
+      # rust-toolchain.toml pins the version.
+      - run: rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/embedded-mongodb
+          key: native-static-${{ matrix.target }}-${{ matrix.container && 'manylinux_2_28-' || '' }}${{ hashFiles('embedded-mongodb-sys/prebuilt.rs') }}
+      - run: cargo test --release --all-targets --features static --no-run
+      - run: $ENFORCE_PERMISSIONS cargo test --release --all-targets --features static # Unset outside the container.
+      - name: Check a program carries the engine and runs on its own
+        run: |
+          set -euo pipefail
+          cargo build --release --example basic --features static
+          program=target/release/examples/basic
+          readelf -d "$program" | grep NEEDED
+          ! readelf -d "$program" | grep -E 'NEEDED.*(embedded_mongodb|stdc\+\+)' \
+            || { echo '::error::the program still loads the engine or a C++ runtime'; exit 1; }
+          # Run directly: cargo would put the build's own libraries on the loader's path.
+          "$program"
+      - name: Check CXXSTDLIB leaves the C++ runtime to the program
+        env:
+          CXXSTDLIB: ''
+        run: |
+          set -euo pipefail
+          cargo rustc --release -p embedded-mongodb-sys --features static --crate-type staticlib
+          ! ar t target/release/libembedded_mongodb_sys.a | grep ios_init \
+            || { echo '::error::libstdc++ was bundled all the same'; exit 1; }
+      - name: Check the program runs from glibc 2.28 on
+        if: matrix.container
+        run: ./scripts/check-glibc-floor 2.28 target/release/examples/basic
+
   wheel:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, cache: ~/.cache/embedded-mongodb }
-          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, cache: ~/.cache/embedded-mongodb }
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, cache: ~/.cache/embedded-mongodb, container: 'quay.io/pypa/manylinux_2_28_x86_64:2026.12.11-1' }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, cache: ~/.cache/embedded-mongodb, container: 'quay.io/pypa/manylinux_2_28_aarch64:2026.12.11-1' }
           - { target: aarch64-apple-darwin, runner: macos-15, cache: ~/Library/Caches/embedded-mongodb }
     runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }} # Empty on macOS, which then runs on the runner itself.
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0 # build.rs needs SOURCE_COMMIT to check the library it downloads.
-      - uses: actions/setup-python@v5
+      - if: matrix.container
+        uses: ./.github/actions/manylinux
+      - if: '!matrix.container'
+        uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       # rust-toolchain.toml pins the version.
@@ -165,13 +225,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ matrix.cache }}
-          key: native-lib-${{ matrix.target }}-${{ hashFiles('embedded-mongodb-sys/prebuilt.rs') }}
+          key: native-lib-${{ matrix.target }}-${{ matrix.container && 'manylinux_2_28-' || '' }}${{ hashFiles('embedded-mongodb-sys/prebuilt.rs') }}
       - name: Build the wheel
         run: |
           set -euo pipefail
-          # One wheel per platform, so there is no per-Python matrix and no cibuildwheel: its
-          # manylinux containers buy nothing here, because the prebuilt library's glibc floor
-          # is already fixed by the machine that built it.
+          # One wheel per platform, so there is no per-Python matrix and no cibuildwheel.
           pip install 'maturin[patchelf]>=1.9,<2'
           maturin build --release --out wheels
       - name: Check the wheel carries the engine and both client surfaces
@@ -196,6 +254,14 @@ jobs:
               || { echo "::error::the wheel is missing $required"; printf '%s\n' "$contents" >&2; exit 1; }
           done
           echo "the wheel carries the engine and both client surfaces"
+
+      # The tag is maturin's own reading of what the wheel links, so this fails when anything
+      # in it starts to need a newer glibc. The tests below then run on that glibc.
+      - name: Check the wheel installs from glibc 2.28 on
+        if: matrix.container
+        run: |
+          ls wheels
+          ls wheels/*manylinux_2_28*.whl
 
       # Installed from the wheel this job just built, with PyMongo resolved from PyPI, so what
       # runs is what a user would get rather than the working tree. `pymongo-embedded` itself
@@ -224,15 +290,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, cache: ~/.cache/embedded-mongodb }
-          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, cache: ~/.cache/embedded-mongodb }
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04, cache: ~/.cache/embedded-mongodb, container: 'quay.io/pypa/manylinux_2_28_x86_64:2026.12.11-1' }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm, cache: ~/.cache/embedded-mongodb, container: 'quay.io/pypa/manylinux_2_28_aarch64:2026.12.11-1' }
           - { target: aarch64-apple-darwin, runner: macos-15, cache: ~/Library/Caches/embedded-mongodb }
     runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }} # Empty on macOS, which then runs on the runner itself.
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0 # build.rs needs SOURCE_COMMIT to check the library it downloads.
+      - if: matrix.container
+        uses: ./.github/actions/manylinux
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -241,7 +313,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ matrix.cache }}
-          key: native-lib-${{ matrix.target }}-${{ hashFiles('embedded-mongodb-sys/prebuilt.rs') }}
+          key: native-lib-${{ matrix.target }}-${{ matrix.container && 'manylinux_2_28-' || '' }}${{ hashFiles('embedded-mongodb-sys/prebuilt.rs') }}
       - name: Build the addon and put the engine beside it
         working-directory: embedded-mongodb-node
         # `npm run build` is napi-rs's cargo build plus scripts/bundle-engine.js, which copies
@@ -260,6 +332,14 @@ jobs:
             test -f "$required" || { echo "::error::the platform package is missing $required"; ls -R npm >&2; exit 1; }
           done
           echo "npm/$platform carries the addon and the engine"
+      - name: Check the package loads from glibc 2.28 on
+        if: matrix.container
+        working-directory: embedded-mongodb-node
+        run: |
+          set -euo pipefail
+          for file in embedded-mongodb.*.node libembedded_mongodb_native.so; do
+            ../scripts/check-glibc-floor 2.28 "$file"
+          done
       # The behaviour: CRUD and cursors through the driver, the handshake the driver runs
       # without sessions, unacknowledged writes, parallel connections, the one-engine-per-
       # process rule, and the MongoClient class over both kinds of URI.
