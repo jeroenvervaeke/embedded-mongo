@@ -8,16 +8,17 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::build_cache::{Problem, cache_dir, sweep_stale_temporaries, verify};
-use crate::{BASE_URL, NATIVE_LIBRARY, Prebuilt, RELEASE_TAG, flag};
+use crate::build_linkage::Linkage;
+use crate::{BASE_URL, Prebuilt, RELEASE_TAG, flag};
 
 /// Returns a cached, checksum-verified copy of the published library, downloading it first
 /// if it is not already there.
-pub(crate) fn fetch_prebuilt(entry: &Prebuilt) -> PathBuf {
+pub(crate) fn fetch_prebuilt(entry: &Prebuilt, linkage: Linkage) -> PathBuf {
     // Flat and content-addressed, so two builds wanting the same bytes converge on one path
     // and a manifest bump can never collide with the entry it replaces. Not under the target
     // directory: `cargo clean` must not discard a 33 MB download.
     let cache = cache_dir();
-    let destination = cache.join(format!("{}.so", entry.sha256));
+    let destination = cache.join(format!("{}.{}", entry.sha256, linkage.extension()));
     println!("cargo:rerun-if-changed={}", destination.display());
     match verify(&destination, entry) {
         None => return destination,
@@ -35,10 +36,11 @@ pub(crate) fn fetch_prebuilt(entry: &Prebuilt) -> PathBuf {
              CARGO_NET_OFFLINE is set.\n\n  \
              expected at:    {}\n  would download: {url}\n\n  \
              * seed the cache on a networked machine, or point \
-             EMBEDDED_MONGODB_NATIVE_LIB_DIR at a directory holding {NATIVE_LIBRARY}\n  \
+             EMBEDDED_MONGODB_NATIVE_LIB_DIR at a directory holding {}\n  \
              * or build the engine yourself: EMBEDDED_MONGODB_BUILD_FROM_SOURCE=1\n",
             entry.target,
-            destination.display()
+            destination.display(),
+            linkage.library()
         );
     }
 

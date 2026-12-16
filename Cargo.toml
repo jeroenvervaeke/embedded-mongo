@@ -18,6 +18,11 @@ license = "SSPL-1.0"
 publish = false
 exclude = ["mongo"]
 
+[features]
+# Link the engine into the program instead of loading libembedded_mongodb_native.so at run
+# time. *-linux-gnu only.
+static = ["embedded-mongodb-sys/static"]
+
 [dependencies]
 bson = { version = "3.1.0", features = ["serde"] }
 embedded-mongodb-sys = { path = "embedded-mongodb-sys" }

@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // The NDK toolchain and the API level it targets, which are part of the library's ABI.
-use crate::NATIVE_LIBRARY;
 use crate::build_android::AndroidNdk;
+use crate::build_linkage::Linkage;
 use crate::build_logging::run_logged;
 
-pub(crate) fn build_native(workspace_root: &Path, crate_root: &Path) -> PathBuf {
+pub(crate) fn build_native(workspace_root: &Path, crate_root: &Path, linkage: Linkage) -> PathBuf {
     let mongo_root = workspace_root.join("mongo");
     assert!(
         mongo_root.join(".bazelversion").is_file(),
@@ -65,7 +65,7 @@ pub(crate) fn build_native(workspace_root: &Path, crate_root: &Path) -> PathBuf 
     command
         .current_dir(&mongo_root)
         .arg("build")
-        .arg("@mongot_localdev//:libembedded_mongodb_native.so")
+        .arg(format!("@mongot_localdev//:{}", linkage.library()))
         .arg(format!(
             "--override_repository=mongot_localdev={}",
             crate_root.join("native").display()
@@ -129,15 +129,14 @@ pub(crate) fn build_native(workspace_root: &Path, crate_root: &Path) -> PathBuf 
                 // mold, which does fold, changes the library by 256 bytes. GCC's -fipa-icf
                 // has already found all of it.
                 //
-                // DT_RELR packs the millions of relative relocations a PIC library of this
-                // size accumulates; needs glibc 2.36 or newer at runtime.
-                "--linkopt=-Wl,-z,pack-relative-relocs",
+                // No -z pack-relative-relocs either: a library carrying DT_RELR needs glibc
+                // 2.36 to load, and the published one promises 2.28.
+                //
                 // The published library is built by whichever toolchain CI happens to run,
                 // so a dynamic libstdc++ would let its GLIBCXX and CXXABI floor move with
-                // the runner image -- and GCC 14 already emits the highest versions
-                // manylinux_2_39 permits, leaving no headroom. Safe here because export.map
-                // limits the surface to six extern "C" entry points, so no C++ type or
-                // exception crosses the boundary. Costs about 2.4 MB.
+                // the build image, past what any distribution with glibc 2.28 has. Safe here
+                // because export.map limits the surface to extern "C" entry points, so no C++
+                // type or exception crosses the boundary. Costs about 2.4 MB.
                 "--linkopt=-static-libstdc++",
                 "--linkopt=-static-libgcc",
             ]),
@@ -225,5 +224,5 @@ pub(crate) fn build_native(workspace_root: &Path, crate_root: &Path) -> PathBuf 
 
     mongo_root
         .join("bazel-bin/external/+new_local_repository+mongot_localdev")
-        .join(NATIVE_LIBRARY)
+        .join(linkage.library())
 }

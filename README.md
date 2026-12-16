@@ -570,15 +570,38 @@ only the first still fails. And `cargo build --offline` does **not** suppress th
 cargo does not pass that flag to build scripts — while `CARGO_NET_OFFLINE=1` does, and turns
 a missing cache entry into an error naming the file it wanted.
 
-The published Linux libraries are built on Ubuntu 24.04 and therefore need **glibc 2.39 or
-newer**; a source build has no such floor. Rather than failing at load time, `build.rs`
-compares the requirement against the host and stops the build with the remedy.
+The published Linux libraries need **glibc 2.28 or newer**, which covers Ubuntu 20.04, Debian
+11, RHEL 8 and everything after them. A library built from source needs the glibc of the
+machine that built it. Rather than failing at load time, `build.rs` compares the requirement
+against the host and stops the build with the remedy.
 
 Prebuilt libraries are published for `x86_64-unknown-linux-gnu`,
 `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `aarch64-linux-android` and
 `x86_64-linux-android`. Anything else — an Intel Mac, musl, a BSD — builds from source, which
 a later section covers. Intel macOS is absent because that runner could not finish a build
 inside GitHub's six-hour job limit, and GitHub retires the image in August 2027 regardless.
+
+### Static linking
+
+By default a program loads `libembedded_mongodb_native.so`, which has to ship with it. On
+`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, the `static` feature links the
+engine into the program instead, so there is one file to ship:
+
+```toml
+[dependencies]
+embedded-mongodb = { git = "https://github.com/jeroenvervaeke/embedded-mongo", features = ["static"] }
+```
+
+The program still loads glibc, and needs the glibc version of the machine it was linked on.
+Nothing else in the engine is visible to it: the archive carries its own C++ runtime and
+defines only the entry points in `embedded_mongodb_native.h`, so it does not clash with a
+zlib, a Boost or another C++ runtime that the program links itself.
+
+A C++ program that links this crate and brings its own C++ runtime sets `CXXSTDLIB` to the
+empty string for the cargo build. The crate's own bridge then leaves the runtime to the program.
+
+The three modes above work the same way, with `libembedded_mongodb_native.a` in place of the
+`.so`. Other targets stop the build with an error when the feature is on.
 
 ### Android
 
@@ -668,15 +691,15 @@ macOS is roughly twice the size because `native/BUILD.bazel` gates link-time opt
 the version script on `@platforms//os:linux`, so it gets neither.
 
 The release build is size-optimized rather than speed-optimized: `-Os`, link-time optimization,
-per-function and per-data sections with `--gc-sections`, packed relative relocations, only the
-six `extern "C"` entry points exported, and no TLS, gRPC, OpenTelemetry or enterprise modules.
+per-function and per-data sections with `--gc-sections`, only the `extern "C"` entry points exported, and no TLS, gRPC, OpenTelemetry or enterprise modules.
 Run `./scripts/apply-mongo-patches` before building. It trims the embedded ICU collation tables
 (2.6 MB), removes the slot-based execution engine so queries run on the classic one (4.7 MB), the
 replication implementation the embedded server never uses (1.1 MB), the sharding runtime (2.5 MB)
 and the network stack (0.9 MB), and fixes an assertion that aborted the host process on the first
 `hello` a driver sends. See
 [`docs/native-size-reduction.md`](docs/native-size-reduction.md) for the measurements and what
-further reduction would cost. Packed relative relocations require glibc 2.36 or newer.
+further reduction would cost. Relative relocations are not packed, because a library that packs
+them needs glibc 2.36 or newer to load.
 LTO is linked with `ld.bfd`, which must be on `PATH`; lld cannot read GCC's IR. The C++ runtime
 is linked statically, which costs a couple of megabytes and keeps a published library's
 `GLIBCXX` requirement from following whichever toolchain happened to build it.

@@ -1,7 +1,9 @@
+load(":static_engine.bzl", "static_engine")
+
 package(default_visibility = ["//visibility:public"])
 
-cc_binary(
-    name = "libembedded_mongodb_native.so",
+cc_library(
+    name = "engine",
     srcs = [
         "embedded_mongodb_native.cpp",
         "embedded_mongodb_native.h",
@@ -81,19 +83,6 @@ cc_binary(
         "-I$(GENDIR)/src",
         "-Isrc",
     ],
-    additional_linker_inputs = select({
-        "@platforms//os:linux": ["export.map"],
-        "//conditions:default": [],
-    }),
-    linkopts = select({
-        # The engine is reached through the extern "C" entry points in
-        # embedded_mongodb_native.h. Every other exported symbol is a --gc-sections root, and
-        # the third-party libraries mark their API visibility("default") in their own headers,
-        # so -fvisibility=hidden still left 5915 of them exported. Hiding them is worth 1.7 MB.
-        "@platforms//os:linux": ["-Wl,--version-script=$(location export.map)"],
-        "//conditions:default": [],
-    }),
-    linkshared = True,
     deps = [
         "@//src/mongo/bson:bson_validate",
         "@//src/mongo/db:dbdirectclient",
@@ -129,6 +118,34 @@ cc_binary(
         # process rather than returning an error.
         "@//src/mongo/util:version_impl",
     ],
+    alwayslink = True,
+)
+
+cc_binary(
+    name = "libembedded_mongodb_native.so",
+    additional_linker_inputs = select({
+        "@platforms//os:linux": ["export.map"],
+        "//conditions:default": [],
+    }),
+    linkopts = select({
+        # The engine is reached through the extern "C" entry points in
+        # embedded_mongodb_native.h. Every other exported symbol is a --gc-sections root, and
+        # the third-party libraries mark their API visibility("default") in their own headers,
+        # so -fvisibility=hidden still left 5915 of them exported. Hiding them is worth 1.7 MB.
+        "@platforms//os:linux": ["-Wl,--version-script=$(location export.map)"],
+        "//conditions:default": [],
+    }),
+    linkshared = True,
+    deps = [":engine"],
+)
+
+static_engine(
+    name = "static_engine",
+    out = "libembedded_mongodb_native.a",
+    engine = ":engine",
+    header = "embedded_mongodb_native.h",
+    # Building everything in this package must not start a second whole-program link.
+    tags = ["manual"],
 )
 
 # Bazel resolves per-architecture sources and compiler flags from the target platform, so

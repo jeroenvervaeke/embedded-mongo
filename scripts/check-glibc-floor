@@ -1,0 +1,28 @@
+#!/bin/sh
+# Fails when an ELF file needs a newer glibc than the one given, and prints the version it
+# does need.
+#
+#   scripts/check-glibc-floor <major.minor> <file>
+set -eu
+
+if [ "$#" -ne 2 ]; then
+    echo "usage: $0 <major.minor> <file>" >&2
+    exit 2
+fi
+ceiling=$1
+file=$2
+
+needs=$(readelf --wide --version-info "$file" | grep -oE 'Name: GLIBC_[A-Za-z0-9_.]+' \
+    | sed 's/^Name: GLIBC_//' | sort -uV)
+[ -n "$needs" ] || { echo "$file needs no glibc symbol version; is it dynamically linked?" >&2; exit 1; }
+
+# GLIBC_ABI_DT_RELR needs 2.36 without saying so, and GLIBC_PRIVATE ties a file to one exact
+# build of glibc. Neither compares as a version, so neither may pass as one.
+unknown=$(printf '%s\n' "$needs" | grep -vE '^2\.[0-9]+(\.[0-9]+)?$' || true)
+[ -z "$unknown" ] || { echo "$file needs GLIBC_$unknown, which is not a version" >&2; exit 1; }
+
+floor=$(printf '%s\n' "$needs" | tail -1)
+highest=$(printf '%s\n%s\n' "$floor" "$ceiling" | sort -V | tail -1)
+[ "$highest" = "$ceiling" ] \
+    || { echo "$file needs glibc $floor, above the $ceiling it may need" >&2; exit 1; }
+echo "$floor"
