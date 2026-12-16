@@ -114,11 +114,14 @@ abstract class CargoJniLibs : DefaultTask() {
      * The engine is a shared library of its own, resolved and cached by the sys crate's build
      * script, so it lands in that script's output directory rather than beside the crate's own
      * artifacts. The directory name carries a hash that changes with the crate's features, and
-     * older ones are left behind, so the freshest match wins.
+     * older ones are left behind, so the freshest match wins. Older cargo names that directory
+     * `build/embedded-mongodb-sys-<hash>`, newer cargo `build/embedded-mongodb-sys/<hash>`.
      */
     private fun engineLibrary(targetDirectory: File, triple: String): File {
-        val candidates = targetDirectory.resolve("$triple/release/build").listFiles().orEmpty()
-            .filter { it.isDirectory && it.name.startsWith("embedded-mongodb-sys-") }
+        val build = targetDirectory.resolve("$triple/release/build")
+        val flat = build.listFiles().orEmpty().filter { it.isDirectory && it.name.startsWith("embedded-mongodb-sys-") }
+        val nested = build.resolve("embedded-mongodb-sys").listFiles().orEmpty().filter { it.isDirectory }
+        val candidates = (flat + nested)
             .map { it.resolve("out/lib$ENGINE_LIBRARY.so") }
             .filter { it.isFile }
         check(candidates.isNotEmpty()) {
