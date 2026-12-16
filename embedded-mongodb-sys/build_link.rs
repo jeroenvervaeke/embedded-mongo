@@ -51,11 +51,11 @@ pub(crate) fn install(source: &Path, destination: &Path, target_os: &str, host: 
     run("codesign", &["--force", "--sign", "-", id]);
 }
 
-/// Directory holding `libstdc++.a`, or `None` when the toolchain ships no static C++
+/// The compiler's `libstdc++.a`, or `None` when the toolchain ships no static C++
 /// runtime. `rustc` searches its own link paths rather than the compiler's internal library
 /// directory, so the location has to be handed to it explicitly. Distributions differ on
 /// where it lives -- and some ship only the shared library -- so ask the compiler.
-pub(crate) fn static_libstdcxx_dir() -> Option<PathBuf> {
+pub(crate) fn static_libstdcxx() -> Option<PathBuf> {
     let compiler = env::var("CXX").unwrap_or_else(|_| "c++".into());
     let output = Command::new(compiler)
         .arg("-print-file-name=libstdc++.a")
@@ -70,7 +70,7 @@ pub(crate) fn static_libstdcxx_dir() -> Option<PathBuf> {
         );
         return None;
     }
-    Some(path.parent()?.to_path_buf())
+    Some(path)
 }
 
 fn run(program: &str, args: &[&str]) {

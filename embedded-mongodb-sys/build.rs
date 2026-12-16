@@ -13,6 +13,7 @@
 //! and `build_link` hands it to the linker.
 
 use std::env;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use build_linkage::Linkage;
@@ -142,7 +143,7 @@ fn main() {
     let static_libstdcxx = (target_os == "linux"
         && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu")
         && env::var_os("CXXSTDLIB").is_none())
-    .then(build_link::static_libstdcxx_dir)
+    .then(build_link::static_libstdcxx)
     .flatten();
     let mut bridge = cxx_build::bridge("src/ffi.rs");
     bridge
@@ -154,10 +155,17 @@ fn main() {
         bridge.cpp_link_stdlib(None);
     }
     bridge.compile("embedded-mongodb-cxx");
-    if let Some(directory) = static_libstdcxx {
+    if let Some(archive) = static_libstdcxx {
+        // The cxx crate comes later on the link line and asks for `-lstdc++` itself. GNU ld
+        // takes what cxx needs from there, so that has to find the archive as well. The
+        // compiler's own directory has the shared library beside it, so link from one that
+        // holds the archive alone.
+        let directory = out_dir.join("libstdc++");
+        fs::create_dir_all(&directory).expect("failed to create a directory in OUT_DIR");
+        build_link::install(&archive, &directory.join("libstdc++.a"), &target_os, &host);
+        println!("cargo:rustc-link-search=native={}", directory.display());
         // Emitted after compile(), so the archive that needs these symbols precedes them on
         // the link line.
-        println!("cargo:rustc-link-search=native={}", directory.display());
         println!("cargo:rustc-link-lib=static=stdc++");
     }
 
