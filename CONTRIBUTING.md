@@ -199,7 +199,8 @@ Point it at the squash commit in a follow-up PR; no rebuild and no republish is 
    done
    ```
 
-2. Download the release's libraries into an empty directory, write a `<target>.sha256`
+2. Download the release's libraries into an empty directory
+   (`gh release download <tag> -p 'libembedded_mongodb_native-*.so' -D <dir>`), write a `<target>.sha256`
    (`sha256sum` output) beside each, and a `<target>.glibc` holding the floor the current
    manifest gives each Linux target.
 3. `scripts/write-prebuilt-manifest <tag> <full squash commit> <dir>`. The diff must be the
