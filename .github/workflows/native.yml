@@ -124,7 +124,8 @@ jobs:
         with:
           python-version: '3.13'
 
-      - uses: dtolnay/rust-toolchain@stable
+      # rust-toolchain.toml pins the version.
+      - run: rustup toolchain install
 
       - name: Check out the MongoDB submodule
         run: |
@@ -719,7 +720,8 @@ jobs:
           # The manifest this job re-tests names the commit it was built from, and build.rs
           # refuses to use a library it cannot place in this checkout's history.
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
+      # rust-toolchain.toml pins the version.
+      - run: rustup toolchain install
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'

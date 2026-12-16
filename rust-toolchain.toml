@@ -1,0 +1,6 @@
+# One Rust for CI and local builds. A floating `stable` broke CI when cargo changed its
+# build-dir layout under it; bump this on purpose instead.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

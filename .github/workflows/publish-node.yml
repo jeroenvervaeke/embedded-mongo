@@ -41,7 +41,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - uses: dtolnay/rust-toolchain@stable
+      # rust-toolchain.toml pins the version.
+      - run: rustup toolchain install
       - uses: actions/cache@v4
         with:
           path: ${{ matrix.cache }}
