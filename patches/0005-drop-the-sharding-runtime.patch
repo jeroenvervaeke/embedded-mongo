@@ -1,8 +1,72 @@
+diff --git a/src/mongo/db/BUILD.bazel b/src/mongo/db/BUILD.bazel
+index 0d2066d47..5ed4a4c50 100644
+--- a/src/mongo/db/BUILD.bazel
++++ b/src/mongo/db/BUILD.bazel
+@@ -661,7 +661,6 @@ mongo_cc_unit_test(
+         "//src/mongo/db/admission/ticketing:ticketholder",
+         "//src/mongo/db/collection_crud",
+         "//src/mongo/db/query/client_cursor",
+-        "//src/mongo/db/s:sharding_runtime_d",
+         "//src/mongo/db/shard_role",
+         "//src/mongo/db/shard_role/lock_manager:exception_util",
+         "//src/mongo/db/shard_role/shard_catalog:catalog_control",
+@@ -2575,7 +2574,6 @@ mongo_cc_library(
+         "//src/mongo/db/repl:repl_server_parameters",
+         "//src/mongo/db/repl:replica_set_messages",
+         "//src/mongo/db/rss:disable_snapshotting_fail_point",
+-        "//src/mongo/db/s:sharding_runtime_d",
+         "//src/mongo/db/session:session_catalog_mongod",
+         "//src/mongo/db/shard_role/lock_manager",
+         "//src/mongo/db/stats:api_version_metrics",
+@@ -3129,7 +3127,6 @@ mongo_cc_library(
+         "//src/mongo/db/repl:replmocks",
+         "//src/mongo/db/rss:persistence_provider_impl",
+         "//src/mongo/db/rss:service_lifecycle_impl",
+-        "//src/mongo/db/s:sharding_runtime_d",
+         "//src/mongo/db/shard_role/shard_catalog:catalog_impl",
+         "//src/mongo/db/storage:storage_control",
+         "//src/mongo/db/storage:storage_options",
+@@ -3591,7 +3588,6 @@ mongo_cc_library(
+         "//src/mongo/db/repl:replmocks",
+         "//src/mongo/db/rss:persistence_provider_impl",
+         "//src/mongo/db/rss:service_lifecycle_impl",
+-        "//src/mongo/db/s:sharding_runtime_d",
+         "//src/mongo/db/shard_role/shard_catalog:catalog_impl",
+         "//src/mongo/db/shard_role/shard_catalog:database_holder",
+         "//src/mongo/db/stats:top",
+@@ -3753,7 +3749,6 @@ mongo_cc_benchmark(
+         "//src/mongo/db/repl:replmocks",
+         "//src/mongo/db/repl:storage_interface_impl",
+         "//src/mongo/db/rss/attached_storage:attached_persistence_provider",
+-        "//src/mongo/db/s:sharding_runtime_d",
+         "//src/mongo/db/shard_role/shard_catalog:catalog_impl",
+         "//src/mongo/db/storage:storage_control",
+         "//src/mongo/db/storage/wiredtiger:storage_wiredtiger",
+@@ -3787,7 +3782,6 @@ mongo_cc_benchmark(
+         "//src/mongo/db/repl:storage_interface_impl",
+         "//src/mongo/db/rss:persistence_provider_impl",
+         "//src/mongo/db/rss:service_lifecycle_impl",
+-        "//src/mongo/db/s:sharding_runtime_d",
+         "//src/mongo/db/shard_role/shard_catalog:catalog_impl",
+         "//src/mongo/db/shard_role/shard_catalog:database_holder",
+         "//src/mongo/db/storage:storage_control",
+diff --git a/src/mongo/db/commands/set_feature_compatibility_version_steps/BUILD.bazel b/src/mongo/db/commands/set_feature_compatibility_version_steps/BUILD.bazel
+index 13264464d..07f68d474 100644
+--- a/src/mongo/db/commands/set_feature_compatibility_version_steps/BUILD.bazel
++++ b/src/mongo/db/commands/set_feature_compatibility_version_steps/BUILD.bazel
+@@ -54,7 +54,6 @@ mongo_cc_library(
+         "//src/mongo/db/replicated_fast_count:replicated_fast_count_manager",
+         "//src/mongo/db/rss:replicated_storage_service",
+         "//src/mongo/db/s:sharding_commands_d",
+-        "//src/mongo/db/s:sharding_runtime_d",
+         "//src/mongo/db/timeseries:upgrade_downgrade_viewless_timeseries",
+         "//src/mongo/db/timeseries:upgrade_downgrade_viewless_timeseries_sharded_cluster",
+     ],
 diff --git a/src/mongo/db/exec/agg/change_stream_handle_topology_change_v2_stage.cpp b/src/mongo/db/exec/agg/change_stream_handle_topology_change_v2_stage.cpp
-index 8ecc622a..eac70885 100644
+index 71215e832..27b2a6178 100644
 --- a/src/mongo/db/exec/agg/change_stream_handle_topology_change_v2_stage.cpp
 +++ b/src/mongo/db/exec/agg/change_stream_handle_topology_change_v2_stage.cpp
-@@ -268,7 +268,8 @@ private:
+@@ -355,7 +355,8 @@ private:
       * Return the shard id of the config server.
       */
      ShardId getConfigShardId(OperationContext* opCtx) const {
@@ -12,7 +76,7 @@ index 8ecc622a..eac70885 100644
      }
  
      /**
-@@ -276,14 +277,7 @@ private:
+@@ -363,14 +364,7 @@ private:
       */
      void reloadShardRegistryIfNotAllShardsArePresent(OperationContext* opCtx,
                                                       const stdx::unordered_set<ShardId>& shardIds) {
@@ -28,7 +92,7 @@ index 8ecc622a..eac70885 100644
  
          if (!allRequestedShardsArePresent) {
              // In case one of the target shards is not known by the shard registry, reload the shard
-@@ -302,7 +296,8 @@ private:
+@@ -389,7 +383,8 @@ private:
              "shardIds"_attr = shardIds,
              "changeStream"_attr = _changeStream);
  
@@ -38,7 +102,7 @@ index 8ecc622a..eac70885 100644
      }
  
      /**
-@@ -356,22 +351,7 @@ private:
+@@ -443,22 +438,7 @@ private:
              // in a special way by the callers inside this stage, i.e. they get converted into fatal
              // 'ShardRemovedError's in strict more, and retryable 'RetryChangeStream' errors in
              // ignore-removed-shards mode.
@@ -63,10 +127,10 @@ index 8ecc622a..eac70885 100644
              // In case all shard ids are present in the updated shard registry, rethrow the original
              // exception. This can be a 'ShardNotFound' exception or any other type of exception.
 diff --git a/src/mongo/db/exec/classic/timeseries_modify.cpp b/src/mongo/db/exec/classic/timeseries_modify.cpp
-index 829a7507..af523681 100644
+index 54689e3d3..e620524e3 100644
 --- a/src/mongo/db/exec/classic/timeseries_modify.cpp
 +++ b/src/mongo/db/exec/classic/timeseries_modify.cpp
-@@ -295,47 +295,8 @@ void TimeseriesModifyStage::_checkUpdateChangesExistingShardKey(const BSONObj& n
+@@ -294,47 +294,8 @@ void TimeseriesModifyStage::_checkUpdateChangesExistingShardKey(const BSONObj& n
                                                                  const BSONObj& oldBucket,
                                                                  const BSONObj& newMeasurement,
                                                                  const BSONObj& oldMeasurement) {
@@ -117,7 +181,7 @@ index 829a7507..af523681 100644
  
  void TimeseriesModifyStage::_checkUpdateChangesReshardingKey(const BSONObj& newBucket,
 diff --git a/src/mongo/db/exec/classic/timeseries_upsert.cpp b/src/mongo/db/exec/classic/timeseries_upsert.cpp
-index 0aca43b6..c57dcc3e 100644
+index c2ae893c5..61d2f3e9b 100644
 --- a/src/mongo/db/exec/classic/timeseries_upsert.cpp
 +++ b/src/mongo/db/exec/classic/timeseries_upsert.cpp
 @@ -112,47 +112,9 @@ PlanStage::StageState TimeseriesUpsertStage::doWork(WorkingSetID* out) {
@@ -172,10 +236,10 @@ index 0aca43b6..c57dcc3e 100644
      }
      writeConflictRetry(opCtx(), "TimeseriesUpsert", collectionPtr()->ns(), [&] {
 diff --git a/src/mongo/db/op_observer/BUILD.bazel b/src/mongo/db/op_observer/BUILD.bazel
-index 9853f4bd..5f6fa78a 100644
+index 98caa8ae3..d4d298f58 100644
 --- a/src/mongo/db/op_observer/BUILD.bazel
 +++ b/src/mongo/db/op_observer/BUILD.bazel
-@@ -197,7 +197,6 @@ mongo_cc_library(
+@@ -199,7 +199,6 @@ mongo_cc_library(
          "//src/mongo:base",
          "//src/mongo/db/commands:mongod_fcv",
          "//src/mongo/db/pipeline:change_stream_expired_pre_image_remover",
@@ -183,16 +247,8 @@ index 9853f4bd..5f6fa78a 100644
          "//src/mongo/db/session:kill_sessions_local",
          "//src/mongo/executor:egress_connection_closer_manager",
      ],
-@@ -314,7 +313,6 @@ mongo_cc_benchmark(
-         "//src/mongo/db/auth:authserver",
-         "//src/mongo/db/repl:primary_only_service",
-         "//src/mongo/db/repl:replmocks",
--        "//src/mongo/db/s:sharding_runtime_d",
-         "//src/mongo/db/shard_role/shard_catalog:collection_mock",
-         "//src/mongo/db/timeseries:timeseries_op_observer",
-         "//src/mongo/db/topology/cluster_parameters:cluster_server_parameter_op_observer",
 diff --git a/src/mongo/db/pipeline/process_interface/common_process_interface.cpp b/src/mongo/db/pipeline/process_interface/common_process_interface.cpp
-index 5a1a955b..5f9cf5b6 100644
+index 5a1a955b1..5f9cf5b6c 100644
 --- a/src/mongo/db/pipeline/process_interface/common_process_interface.cpp
 +++ b/src/mongo/db/pipeline/process_interface/common_process_interface.cpp
 @@ -221,10 +221,8 @@ bool isIdIndexFullyUnique(const ShardKeyPattern* shardKeyPattern, const BSONObj&
@@ -356,18 +412,18 @@ index 5a1a955b..5f9cf5b6 100644
  
  }  // namespace mongo
 diff --git a/src/mongo/db/repl/BUILD.bazel b/src/mongo/db/repl/BUILD.bazel
-index de5a24d8..f85ee99b 100644
+index 7be774fdf..470919052 100644
 --- a/src/mongo/db/repl/BUILD.bazel
 +++ b/src/mongo/db/repl/BUILD.bazel
-@@ -1305,7 +1305,6 @@ mongo_cc_library(
-         "//src/mongo/db:service_context",
+@@ -1473,7 +1473,6 @@ mongo_cc_library(
+         "//src/mongo/db/index_builds:index_build_attempts",
          "//src/mongo/db/index_builds:index_builds_coordinator",
          "//src/mongo/db/query/write_ops",
 -        "//src/mongo/db/s:sharding_runtime_d",
          "//src/mongo/db/session:kill_sessions_local",
          "//src/mongo/db/session:session_catalog_mongod",
          "//src/mongo/db/shard_role/lock_manager",
-@@ -1962,7 +1961,6 @@ mongo_cc_unit_test(
+@@ -2177,7 +2176,6 @@ mongo_cc_unit_test(
          "//src/mongo/db/pipeline:change_stream_expired_pre_image_remover",
          "//src/mongo/db/query:command_request_response",
          "//src/mongo/db/repl/dbcheck:health_log",
@@ -375,23 +431,7 @@ index de5a24d8..f85ee99b 100644
          "//src/mongo/db/session:logical_session_id_helpers",
          "//src/mongo/db/shard_role",
          "//src/mongo/db/shard_role/shard_catalog:catalog_helpers",
-@@ -2194,7 +2192,6 @@ mongo_cc_unit_test(
-         "//src/mongo/db:service_context_d_test_fixture",
-         "//src/mongo/db/collection_crud",
-         "//src/mongo/db/op_observer",
--        "//src/mongo/db/s:sharding_runtime_d",
-         "//src/mongo/db/session:session_catalog_mongod",
-         "//src/mongo/db/transaction",
-         "//src/mongo/executor:thread_pool_task_executor_test_fixture",
-@@ -2334,7 +2331,6 @@ mongo_cc_benchmark(
-         "//src/mongo/db/op_observer:operation_logger_impl",
-         "//src/mongo/db/query/client_cursor",
-         "//src/mongo/db/rss:persistence_provider_impl",
--        "//src/mongo/db/s:sharding_runtime_d",
-         "//src/mongo/db/session:session_catalog_mongod",
-         "//src/mongo/db/shard_role/shard_catalog:catalog_helpers",
-         "//src/mongo/db/shard_role/shard_catalog:catalog_impl",
-@@ -2391,7 +2387,6 @@ mongo_cc_benchmark(
+@@ -2804,7 +2802,6 @@ mongo_cc_benchmark(
          "//src/mongo/db/op_observer:operation_logger_transaction_proxy",
          "//src/mongo/db/op_observer:replica_set_write_block_op_observer",
          "//src/mongo/db/op_observer:user_write_block_mode_op_observer",
@@ -399,7 +439,7 @@ index de5a24d8..f85ee99b 100644
          "//src/mongo/db/storage:storage_options",
          "//src/mongo/db/timeseries:timeseries_op_observer",
          "//src/mongo/db/topology/cluster_parameters:cluster_server_parameter_op_observer",
-@@ -2422,7 +2417,6 @@ mongo_cc_benchmark(
+@@ -2835,7 +2832,6 @@ mongo_cc_benchmark(
          "//src/mongo/db/op_observer:operation_logger_impl",
          "//src/mongo/db/query/client_cursor",
          "//src/mongo/db/rss:persistence_provider_impl",
@@ -408,10 +448,10 @@ index de5a24d8..f85ee99b 100644
          "//src/mongo/db/shard_role/shard_catalog:catalog_helpers",
          "//src/mongo/db/shard_role/shard_catalog:catalog_impl",
 diff --git a/src/mongo/db/s/resharding/BUILD.bazel b/src/mongo/db/s/resharding/BUILD.bazel
-index ec07bb54..ed7bbe7c 100644
+index 749fe5760..6fa87d27c 100644
 --- a/src/mongo/db/s/resharding/BUILD.bazel
 +++ b/src/mongo/db/s/resharding/BUILD.bazel
-@@ -306,7 +306,6 @@ mongo_cc_benchmark(
+@@ -389,7 +389,6 @@ mongo_cc_benchmark(
          "//src/mongo/db/auth:authmocks",
          "//src/mongo/db/auth:authorization_manager_global",
          "//src/mongo/db/global_catalog:sharding_catalog_client_impl",
@@ -419,7 +459,7 @@ index ec07bb54..ed7bbe7c 100644
          "//src/mongo/db/sharding_environment:sharding_test_fixture_common",
      ],
  )
-@@ -323,7 +322,6 @@ mongo_cc_unit_test(
+@@ -406,7 +405,6 @@ mongo_cc_unit_test(
          "//src/mongo/db/auth:authmocks",
          "//src/mongo/db/auth:authorization_manager_global",
          "//src/mongo/db/global_catalog:sharding_catalog_client_impl",
@@ -428,10 +468,10 @@ index ec07bb54..ed7bbe7c 100644
      ],
  )
 diff --git a/src/mongo/db/service_entry_point_shard_role.cpp b/src/mongo/db/service_entry_point_shard_role.cpp
-index e296246b..b077ff4d 100644
+index 470d29d5d..3ce04d13a 100644
 --- a/src/mongo/db/service_entry_point_shard_role.cpp
 +++ b/src/mongo/db/service_entry_point_shard_role.cpp
-@@ -2087,11 +2087,8 @@ bool ExecCommandDatabase::_awaitShardingInitializedIfNeeded(const Status& status
+@@ -2097,11 +2097,8 @@ bool ExecCommandDatabase::_awaitShardingInitializedIfNeeded(const Status& status
          return false;
      }
  
@@ -446,10 +486,10 @@ index e296246b..b077ff4d 100644
  }
  
 diff --git a/src/mongo/db/shard_role/BUILD.bazel b/src/mongo/db/shard_role/BUILD.bazel
-index d966f4e4..15efdcc6 100644
+index 913439b47..96bfe1c05 100644
 --- a/src/mongo/db/shard_role/BUILD.bazel
 +++ b/src/mongo/db/shard_role/BUILD.bazel
-@@ -104,7 +104,6 @@ mongo_cc_unit_test(
+@@ -105,7 +105,6 @@ mongo_cc_unit_test(
          "//src/mongo/db/admission/ticketing:ticketholder",
          "//src/mongo/db/collection_crud",
          "//src/mongo/db/query/client_cursor",
@@ -457,7 +497,7 @@ index d966f4e4..15efdcc6 100644
          "//src/mongo/db/shard_role/lock_manager:exception_util",
          "//src/mongo/db/shard_role/shard_catalog:allow_read_from_latest_on_secondary",
          "//src/mongo/db/shard_role/shard_catalog:catalog_control",
-@@ -155,7 +154,6 @@ mongo_cc_fuzztest(
+@@ -156,7 +155,6 @@ mongo_cc_fuzztest(
      deps = [
          ":shard_role_api_stor_ex",
          "//src/mongo/db/s:db_s_shard_server_test_deps",
@@ -466,10 +506,10 @@ index d966f4e4..15efdcc6 100644
      ],
  )
 diff --git a/src/mongo/db/sharding_environment/BUILD.bazel b/src/mongo/db/sharding_environment/BUILD.bazel
-index 10bae2de..a09d7863 100644
+index 061abdd4b..4a9d59105 100644
 --- a/src/mongo/db/sharding_environment/BUILD.bazel
 +++ b/src/mongo/db/sharding_environment/BUILD.bazel
-@@ -243,7 +243,6 @@ mongo_cc_library(
+@@ -244,7 +244,6 @@ mongo_cc_library(
          "//src/mongo/db/op_observer:operation_logger_impl",
          "//src/mongo/db/repl:replmocks",
          "//src/mongo/db/repl:storage_interface_impl",
@@ -478,7 +518,7 @@ index 10bae2de..a09d7863 100644
      ],
  )
 diff --git a/src/mongo/db/topology/cluster_parameters/BUILD.bazel b/src/mongo/db/topology/cluster_parameters/BUILD.bazel
-index 494c2068..696f5521 100644
+index 494c20683..696f5521b 100644
 --- a/src/mongo/db/topology/cluster_parameters/BUILD.bazel
 +++ b/src/mongo/db/topology/cluster_parameters/BUILD.bazel
 @@ -207,7 +207,6 @@ mongo_cc_unit_test(
@@ -490,7 +530,7 @@ index 494c2068..696f5521 100644
          "//src/mongo/db/sharding_environment:sharding_mongos_test_fixture",
          "//src/mongo/util:signal_handlers",
 diff --git a/src/mongo/db/ttl/BUILD.bazel b/src/mongo/db/ttl/BUILD.bazel
-index 2a2005e8..3ade7248 100644
+index 9b0ad9c06..f43463e5d 100644
 --- a/src/mongo/db/ttl/BUILD.bazel
 +++ b/src/mongo/db/ttl/BUILD.bazel
 @@ -43,7 +43,6 @@ mongo_cc_library(
@@ -502,7 +542,7 @@ index 2a2005e8..3ade7248 100644
          "//src/mongo/db/shard_role/ddl:coll_mod_command_idl",
          "//src/mongo/db/shard_role/ddl:index_commands_idl",
 diff --git a/src/mongo/dbtests/BUILD.bazel b/src/mongo/dbtests/BUILD.bazel
-index 58d2be19..bc8328d6 100644
+index f6bc6c1e1..3a0cbc6bc 100644
 --- a/src/mongo/dbtests/BUILD.bazel
 +++ b/src/mongo/dbtests/BUILD.bazel
 @@ -23,7 +23,6 @@ mongo_cc_library(
@@ -513,53 +553,3 @@ index 58d2be19..bc8328d6 100644
          "//src/mongo/db/shard_role/shard_catalog:catalog_impl",
          "//src/mongo/db/storage:storage_control",
          "//src/mongo/db/storage:storage_options",
---- a/src/mongo/db/BUILD.bazel
-+++ b/src/mongo/db/BUILD.bazel
-@@ -642,7 +642,6 @@
-         "//src/mongo/db/admission/ticketing:ticketholder",
-         "//src/mongo/db/collection_crud",
-         "//src/mongo/db/query/client_cursor",
--        "//src/mongo/db/s:sharding_runtime_d",
-         "//src/mongo/db/shard_role",
-         "//src/mongo/db/shard_role/lock_manager:exception_util",
-         "//src/mongo/db/shard_role/shard_catalog:catalog_control",
-@@ -2492,7 +2491,6 @@
-         "//src/mongo/db/repl:repl_server_parameters",
-         "//src/mongo/db/repl:replica_set_messages",
-         "//src/mongo/db/rss:disable_snapshotting_fail_point",
--        "//src/mongo/db/s:sharding_runtime_d",
-         "//src/mongo/db/session:session_catalog_mongod",
-         "//src/mongo/db/shard_role/lock_manager",
-         "//src/mongo/db/stats:api_version_metrics",
-@@ -3043,7 +3041,6 @@
-         "//src/mongo/db/repl:replmocks",
-         "//src/mongo/db/rss:persistence_provider_impl",
-         "//src/mongo/db/rss:service_lifecycle_impl",
--        "//src/mongo/db/s:sharding_runtime_d",
-         "//src/mongo/db/shard_role/shard_catalog:catalog_impl",
-         "//src/mongo/db/storage:storage_control",
-         "//src/mongo/db/storage:storage_options",
-@@ -3487,7 +3484,6 @@
-         "//src/mongo/db/repl:replmocks",
-         "//src/mongo/db/rss:persistence_provider_impl",
-         "//src/mongo/db/rss:service_lifecycle_impl",
--        "//src/mongo/db/s:sharding_runtime_d",
-         "//src/mongo/db/shard_role/shard_catalog:catalog_impl",
-         "//src/mongo/db/shard_role/shard_catalog:database_holder",
-         "//src/mongo/db/stats:top",
-@@ -3649,7 +3645,6 @@
-         "//src/mongo/db/repl:replmocks",
-         "//src/mongo/db/repl:storage_interface_impl",
-         "//src/mongo/db/rss/attached_storage:attached_persistence_provider",
--        "//src/mongo/db/s:sharding_runtime_d",
-         "//src/mongo/db/shard_role/shard_catalog:catalog_impl",
-         "//src/mongo/db/storage:storage_control",
-         "//src/mongo/db/storage/wiredtiger:storage_wiredtiger",
-@@ -3681,7 +3676,6 @@
-         "//src/mongo/db/repl:storage_interface_impl",
-         "//src/mongo/db/rss:persistence_provider_impl",
-         "//src/mongo/db/rss:service_lifecycle_impl",
--        "//src/mongo/db/s:sharding_runtime_d",
-         "//src/mongo/db/shard_role/shard_catalog:catalog_impl",
-         "//src/mongo/db/shard_role/shard_catalog:database_holder",
-         "//src/mongo/db/storage:storage_control",

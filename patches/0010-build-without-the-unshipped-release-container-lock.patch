@@ -1,0 +1,29 @@
+diff --git a/MODULE.bazel b/MODULE.bazel
+index 926d506d2..69ec6f222 100644
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -1088,21 +1088,11 @@ lock_import.package(
+     repo = "pypi",
+ )
+ 
+-# //release-container is its own uv project with its own lock. It pins `docker==6.0.1` and
+-# `urllib3==1.26.15`, which conflict with the versions in the root uv.lock, so it gets a separate
+-# hub: depend on it as @release_container_pypi//:<pkg> (see `hub` in //bazel/uv:defs.bzl).
+-# Every package in that lock ships a wheel, so no sdist build dependencies are needed.
+-lock_import.import_uv(
+-    all_development_groups = True,
+-    lock_file = "//release-container:uv.lock",
+-    project_file = "//release-container:pyproject.toml",
+-    repo = "release_container_pypi",
+-    require_static_urls = True,
+-    target_environments = ["@mongo_pycross_environments//:environments"],
+-)
++# The public tree does not ship //release-container, so its uv lock cannot be imported here.
++# Nothing in the public tree depends on the @release_container_pypi hub it would produce.
+ 
+ lock_repos = use_extension("@rules_pycross//pycross/extensions:lock_repos.bzl", "lock_repos")
+-use_repo(lock_repos, "pypi", "release_container_pypi")
++use_repo(lock_repos, "pypi")
+ ###################### END PYTHON DEPS ######################
+ 
+ bazel_dep(name = "bazel_rules_mongo", version = "0.0.0")

@@ -331,6 +331,12 @@ git submodule update --init --depth 1
 EMBEDDED_MONGODB_BUILD_FROM_SOURCE=1 cargo test --all-targets --release
 ```
 
+`patches/0010-build-without-the-unshipped-release-container-lock.patch` exists because
+upstream's `MODULE.bazel` imports a uv lock from `//release-container`, a directory the public
+repository does not contain, and Bazel fails analysis on the missing package before it compiles
+anything. Nothing public uses the hub that import creates. Drop the patch once a bump reaches a
+commit that ships the directory or no longer imports it.
+
 **`--release` is not optional once the patches are applied.** Patches 0003, 0004 and 0006
 leave dangling references to the code they remove, and only the release build's link-time
 optimization and `--gc-sections` eliminate them. A debug build links — nothing checks for

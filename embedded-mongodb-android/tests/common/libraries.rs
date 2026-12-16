@@ -114,13 +114,21 @@ fn cdylib(stem: &str) -> String {
     )
 }
 
-/// The directory cargo put this test binary's libraries in: `target/<profile>`, or
+/// The directory cargo puts this build's uplifted libraries in: `target/<profile>`, or
 /// `target/<triple>/<profile>` for a cross build.
+///
+/// The test binary sits below it in `deps/` on older cargo, and in
+/// `build/<package>/<hash>/out/` since cargo moved its intermediate files, so this walks up to
+/// whichever of the two it finds first.
 pub fn profile_dir() -> PathBuf {
     let executable = std::env::current_exe().expect("a test binary has a path");
-    let Some(directory) = executable.parent().and_then(Path::parent) else {
+    let Some(directory) = executable
+        .ancestors()
+        .find(|ancestor| matches!(ancestor.file_name(), Some(name) if name == "deps" || name == "build"))
+        .and_then(Path::parent)
+    else {
         panic!(
-            "{} is not under target/<profile>/deps",
+            "{} is not under target/<profile>/deps or target/<profile>/build",
             executable.display()
         );
     };
@@ -136,8 +144,10 @@ pub fn library_path() -> OsString {
     let builds = profile_dir().join("build");
     let entries = std::fs::read_dir(&builds).expect("the build directory must be readable");
     let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
-    for entry in entries.filter_map(Result::ok) {
-        let directory = entry.path().join("out");
+    for directory in entries
+        .filter_map(Result::ok)
+        .flat_map(|entry| build_script_outputs(&entry.path()))
+    {
         let Ok(modified) = directory
             .join("libembedded_mongodb_native.so")
             .metadata()
@@ -162,4 +172,15 @@ pub fn library_path() -> OsString {
         path.push(inherited);
     }
     path
+}
+
+/// The `out` directories a build script's runs may have left under one entry of `build/`:
+/// `build/<package>-<hash>/out` on older cargo, `build/<package>/<hash>/out` on newer.
+fn build_script_outputs(entry: &Path) -> Vec<PathBuf> {
+    let nested = std::fs::read_dir(entry)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|run| run.path().join("out"));
+    std::iter::once(entry.join("out")).chain(nested).collect()
 }

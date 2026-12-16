@@ -228,21 +228,29 @@ reaches the executor through one generated accessor, and shadowing it with a con
 `kForceClassicEngine` rebuilt 158 translation units and produced a library of exactly the same
 size, because SBE stays reachable through the plan cache, `plan_executor_factory` and explain.
 
-What works is severing the call graph, and the boundary is narrower than it looks. Removing
-16 SBE sources and 3 SBE deps from `query_exec` leaves only **6 undefined symbols**. Chasing
-those, and then the routes that reappear, converged in nine build iterations:
+What works is severing the call graph, and the boundary is narrower than it looks. At the
+pin this was first done on, removing 16 SBE sources and 3 SBE deps from `query_exec` left only
+**6 undefined symbols**, and chasing those and the routes that reappeared converged in nine
+build iterations. Upstream has since deleted most of the SBE planners itself, so the patch is
+now:
 
 | Change | |
 | --- | --- |
-| `db/BUILD.bazel` | 16 SBE sources and 3 deps out of `query_exec` |
+| `db/BUILD.bazel` | 5 SBE sources and 4 deps out of `query_exec` |
 | `pipeline/BUILD.bazel` | 2 dep edges on the SBE single-document lookup executor |
-| `get_executor.cpp` | 5 call sites |
+| `get_executor_deferred_engine_choice_lowering.cpp` | building an SBE executor for a chosen plan |
+| `get_executor_deferred_engine_choice_planning.cpp` | recovering an SBE plan from the plan cache |
 | `plan_executor_factory.cpp` | both SBE executor factories |
-| `explain.cpp` | printing SBE plan-cache entries |
+| `explain.cpp` | printing SBE plan-cache entries and parallel plans |
+| `internal_plans.cpp` | the SBE collection scan behind `analyze`'s field statistics |
 | `join/executor.cpp` | the join optimizer's SBE lowering |
-| `sampling_estimator_impl.cpp` | sampling cardinality estimation's SBE execution |
+| `on_the_fly_sample_loader.cpp` | sampling cardinality estimation's SBE execution |
 | change-stream post-image, `$search` id lookup | take the non-SBE path already beside them |
-| two IDL defaults | see below |
+| one IDL default | see below |
+
+Where a function is cut, the patch puts the `uasserted` at the top of the body and leaves the
+rest in place. Everything after it is unreachable, so the compiler drops it and its references
+with it, and the hunk stays small enough to carry across the next bump.
 
 No stub was written. Every severed path either had a classic sibling sitting in the same
 function — `ExpressSingleDocumentLookupExecutor` for the two lookups — or belongs to a feature
@@ -250,11 +258,11 @@ an embedded engine cannot reach anyway: Atlas `$search`, change-stream post-imag
 optimizer, sampling-based cardinality estimation. Those raise
 `QueryFeatureNotAllowed` with a message naming this document rather than crashing.
 
-Two defaults have to move, and the second is not optional:
-`internalQueryFrameworkControl` to `forceClassicEngine`, and
-`featureFlagGetExecutorDeferredEngineChoice` to false. That flag defaults **true**, so deferred
-engine choice is the ordinary path for find; leaving it on makes every find query throw. IDL
-then rejects a false default in the `rollout` phase, so the flag moves to `in_development` too.
+One default has to move, and it is not optional: `internalQueryFrameworkControl` to
+`forceClassicEngine`. Deferred engine choice is the only path find takes now, classic plans
+included, so its sources stay in `query_exec`. It picks an engine for each plan, and only
+`forceClassicEngine` makes that choice classic every time. Under any other value, a query whose
+plan qualifies for SBE throws.
 
 Two things that look like SBE and are not. `sbe_values` stays: histogram and cardinality
 estimation code uses `sbe::value` as a data representation, unrelated to the engine. And
@@ -290,7 +298,7 @@ sharding state in `embedded-mongodb-sys/native/embedded_mongodb_native.cpp`.
 This one needed code, not just patches. The shard role asks every collection and database access
 for its sharding state, and MongoDB's implementations live in the sharding runtime. There is no
 standalone implementation to fall back on, so the library now carries its own — and the
-interfaces turned out small: **7 pure virtuals** on `CollectionShardingState` and **4** on
+interfaces turned out small: **7 pure virtuals** on `CollectionShardingState` and **5** on
 `DatabaseShardingState`, each with an honest answer for a single node that owns all of its data.
 A default-constructed `CollectionMetadata` is untracked, so one shared instance serves every
 description and ownership filter; nothing is versioned, so the version checks are no-ops and the

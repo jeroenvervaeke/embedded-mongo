@@ -8,46 +8,46 @@
 // and commits the result back.
 
 /// Release holding the assets below.
-const RELEASE_TAG: &str = "native-40c54ef85138";
+const RELEASE_TAG: &str = "native-f111f99c05fe";
 /// Repository commit CI built them from. `build.rs` compares this checkout's native inputs
 /// against it and refuses to use a library that no longer matches.
-const SOURCE_COMMIT: &str = "e2890298c28551337652603c1f8767607bf22fc1";
+const SOURCE_COMMIT: &str = "bffeb955edf353a7b329143e64f0569aa5102ab8";
 const BASE_URL: &str = "https://github.com/jeroenvervaeke/embedded-mongo/releases/download";
 
 static PREBUILT: &[Prebuilt] = &[
     Prebuilt {
         target: "aarch64-apple-darwin",
         asset: "libembedded_mongodb_native-aarch64-apple-darwin.so",
-        sha256: "5a189876ce6b383e964ebca31889ebd684acfa6895fb85305ee9a8bce517aad0",
-        size: 72766096,
+        sha256: "8b7951fd8122a9223df6f3dd55dd947db473b4c6d6fb3912b0208a488395dbb2",
+        size: 43711760,
         glibc_min: None,
     },
     Prebuilt {
         target: "aarch64-linux-android",
         asset: "libembedded_mongodb_native-aarch64-linux-android.so",
-        sha256: "c90d5c3ab744073d3db3295c22b3f44efc6acc7891a988b0bc1c8eb014f50047",
-        size: 48599160,
+        sha256: "d81370680f5ca11eb3f824a0b75ec974bcb8cf0ecdc90f2253497cecc73675c4",
+        size: 51337216,
         glibc_min: None,
     },
     Prebuilt {
         target: "aarch64-unknown-linux-gnu",
         asset: "libembedded_mongodb_native-aarch64-unknown-linux-gnu.so",
-        sha256: "7921cf975be80227cb9bef30706ed8b22a797b47587afe0c0b01f82a6dea30de",
-        size: 37453336,
+        sha256: "9aa1ab6000c884f8931fd7c2ad409b0cb59712cbe0b3476a7f898c9c6d5e5bf4",
+        size: 40152664,
         glibc_min: Some((2, 38)),
     },
     Prebuilt {
         target: "x86_64-linux-android",
         asset: "libembedded_mongodb_native-x86_64-linux-android.so",
-        sha256: "2e26ac6d687a3b1b34bc9c0fa8e8f28032d84848c93c0cb06f8fa1e00a489a02",
-        size: 48058024,
+        sha256: "4d5f752707b4800f9c6b05faf9928b4379c7e81af3fad9ec7a0e00a8f51c81a8",
+        size: 50856896,
         glibc_min: None,
     },
     Prebuilt {
         target: "x86_64-unknown-linux-gnu",
         asset: "libembedded_mongodb_native-x86_64-unknown-linux-gnu.so",
-        sha256: "eee6ecfaad6a1cdcf4f27086486f9f517cb9473e164fb677969686072cbbd76c",
-        size: 34575480,
+        sha256: "4958a4521ce366a963f2feb8c265c140df284f4ab11ab5262d47e413da824813",
+        size: 37192760,
         glibc_min: Some((2, 38)),
     },
 ];

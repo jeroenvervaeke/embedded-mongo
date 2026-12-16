@@ -1,5 +1,5 @@
 diff --git a/src/mongo/db/rss/attached_storage/BUILD.bazel b/src/mongo/db/rss/attached_storage/BUILD.bazel
-index 4e0f8694..d1e3b4e4 100644
+index cf64b9434..5378557a8 100644
 --- a/src/mongo/db/rss/attached_storage/BUILD.bazel
 +++ b/src/mongo/db/rss/attached_storage/BUILD.bazel
 @@ -34,7 +34,6 @@ mongo_cc_library(
@@ -11,7 +11,7 @@ index 4e0f8694..d1e3b4e4 100644
          "//src/mongo/db/rss:replicated_storage_service",
      ],
 diff --git a/src/mongo/db/rss/attached_storage/attached_service_lifecycle.cpp b/src/mongo/db/rss/attached_storage/attached_service_lifecycle.cpp
-index b12b4b2f..95ea4da7 100644
+index 51bd1e05f..95ea4da77 100644
 --- a/src/mongo/db/rss/attached_storage/attached_service_lifecycle.cpp
 +++ b/src/mongo/db/rss/attached_storage/attached_service_lifecycle.cpp
 @@ -27,24 +27,6 @@ ServiceContext::ConstructorActionRegisterer registerAttachedServiceLifecycle{
@@ -34,7 +34,7 @@ index b12b4b2f..95ea4da7 100644
 -                                       ClientOperationKillableByStepdown{false});
 -                },
 -        }),
--        executor::makeNetworkInterface("ReplNetwork", nullptr, std::move(hookList)));
+-        executor::makeNetworkInterface("ReplNetwork", {.metadataHook = std::move(hookList)}));
 -}
  }  // namespace
  

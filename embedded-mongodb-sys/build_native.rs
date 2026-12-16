@@ -224,6 +224,6 @@ pub(crate) fn build_native(workspace_root: &Path, crate_root: &Path) -> PathBuf 
     );
 
     mongo_root
-        .join("bazel-bin/external/mongot_localdev")
+        .join("bazel-bin/external/+new_local_repository+mongot_localdev")
         .join(NATIVE_LIBRARY)
 }
