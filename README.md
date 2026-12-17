@@ -1,7 +1,7 @@
 # Embedded MongoDB
 
 [![CI](https://github.com/jeroenvervaeke/embedded-mongo/actions/workflows/ci.yml/badge.svg)](https://github.com/jeroenvervaeke/embedded-mongo/actions/workflows/ci.yml)
-[![MongoDB Community 9.1.0-alpha0](https://img.shields.io/badge/MongoDB_Community-9.1.0--alpha0-47A248?logo=mongodb&logoColor=white)](https://github.com/mongodb/mongo/tree/9dccc7bbb3d623bdc4a878b01be738d931549bb7)
+[![MongoDB Community 9.1.0 @ 9dccc7b](https://img.shields.io/badge/MongoDB_Community-9.1.0_%40_9dccc7b-47A248?logo=mongodb&logoColor=white)](https://github.com/mongodb/mongo/tree/9dccc7bbb3d623bdc4a878b01be738d931549bb7)
 [![License: SSPL-1.0](https://img.shields.io/badge/license-SSPL--1.0-blue.svg)](LICENSE)
 
 **The MongoDB version of SQLite.**
@@ -527,8 +527,8 @@ let about = client.run_command("admin", &doc! { "embeddedMongodb": 1 })?;
 
 `modules` is the cheapest check; a real `mongod` never reports an `embedded` module.
 
-`gitVersion` is deliberately left alone — it reports the MongoDB commit the engine was built
-from, and the pinned commit is recorded in [`NOTICE`](NOTICE).
+`gitVersion` is `nogitversion`, the default of MongoDB's build. The commit the engine is built
+from is recorded in [`NOTICE`](NOTICE).
 
 ## Benchmark
 
