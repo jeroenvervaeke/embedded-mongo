@@ -43,6 +43,11 @@ tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 tracing-subscriber = "0.3"
 
+[[test]]
+name = "support_matrix"
+path = "tests/support_matrix/main.rs"
+harness = false
+
 [[bench]]
 name = "operations"
 harness = false
