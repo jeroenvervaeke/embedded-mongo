@@ -62,7 +62,10 @@ fn run_matrix() -> Result<()> {
 
     let rendered = report::render(PROBES, &outcomes);
     if let Ok(summary) = env::var("GITHUB_STEP_SUMMARY") {
-        fs::write(summary, &rendered)?;
+        // Best effort: the manylinux container runs the tests as a user that cannot write it.
+        if let Err(error) = fs::write(&summary, &rendered) {
+            eprintln!("could not write the step summary to {summary}: {error}");
+        }
     }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/SUPPORT.md");
     if env::var_os("UPDATE_SUPPORT_REPORT").is_some() {
