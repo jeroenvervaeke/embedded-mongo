@@ -16,7 +16,15 @@ pub enum Status {
     Unsupported,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum Engine {
+    MongoDb,
+    Sqlite,
+}
+
+#[derive(Clone, Copy)]
 pub struct Probe {
+    pub engine: Engine,
     pub area: &'static str,
     pub feature: &'static str,
     pub expected: Status,
@@ -31,6 +39,7 @@ const fn supported(
     check: fn(&Path) -> Result<()>,
 ) -> Probe {
     Probe {
+        engine: Engine::MongoDb,
         area,
         feature,
         expected: Status::Supported,
@@ -44,6 +53,7 @@ const fn unsupported(
     check: fn(&Path) -> Result<()>,
 ) -> Probe {
     Probe {
+        engine: Engine::MongoDb,
         area,
         feature,
         expected: Status::Unsupported,
@@ -203,11 +213,11 @@ pub const PROBES: &[Probe] = &[
     unsupported("Not in scope", "Sharding (`enableSharding`)", sharding),
 ];
 
-fn engine(dir: &Path) -> Result<Client> {
+pub fn engine(dir: &Path) -> Result<Client> {
     Ok(Client::new(dir.join("database"))?)
 }
 
-fn seeded(dir: &Path) -> Result<Client> {
+pub fn seeded(dir: &Path) -> Result<Client> {
     let client = engine(dir)?;
     client.database("t").run_command(&doc! {
         "insert": "items",
@@ -220,7 +230,11 @@ fn seeded(dir: &Path) -> Result<Client> {
     Ok(client)
 }
 
-fn aggregate(client: &Client, collection: &str, pipeline: Vec<Document>) -> Result<Vec<Document>> {
+pub fn aggregate(
+    client: &Client,
+    collection: &str,
+    pipeline: Vec<Document>,
+) -> Result<Vec<Document>> {
     let cursor = client
         .database("t")
         .collection::<Document>(collection)
@@ -228,7 +242,7 @@ fn aggregate(client: &Client, collection: &str, pipeline: Vec<Document>) -> Resu
     Ok(cursor.collect::<embedded_mongodb::Result<Vec<_>>>()?)
 }
 
-fn count(client: &Client, collection: &str) -> Result<usize> {
+pub fn count(client: &Client, collection: &str) -> Result<usize> {
     let all = client
         .database("t")
         .collection::<Document>(collection)
@@ -236,7 +250,7 @@ fn count(client: &Client, collection: &str) -> Result<usize> {
     Ok(all.collect::<embedded_mongodb::Result<Vec<_>>>()?.len())
 }
 
-fn open_and_ping(dir: &Path) -> Result<()> {
+pub fn open_and_ping(dir: &Path) -> Result<()> {
     let reply = engine(dir)?
         .database("admin")
         .run_command(&doc! { "ping": 1 })?;
@@ -244,16 +258,28 @@ fn open_and_ping(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn survives_reopen(dir: &Path) -> Result<()> {
+pub fn survives_reopen(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     client.close()?;
     ensure!(count(&engine(dir)?, "items")? == 3);
     Ok(())
 }
 
-fn second_open_rejected(dir: &Path) -> Result<()> {
+pub fn second_open_rejected(dir: &Path) -> Result<()> {
     let _first = engine(dir)?;
     ensure!(Client::new(dir.join("other")).is_err());
+    Ok(())
+}
+
+pub fn same_directory_twice(dir: &Path) -> Result<()> {
+    let _first = engine(dir)?;
+    engine(dir)?;
+    Ok(())
+}
+
+pub fn two_directories(dir: &Path) -> Result<()> {
+    let _first = engine(dir)?;
+    Client::new(dir.join("other"))?;
     Ok(())
 }
 
@@ -263,7 +289,7 @@ fn repair_marker(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn open_options(dir: &Path) -> Result<()> {
+pub fn open_options(dir: &Path) -> Result<()> {
     let options = OpenOptions::new()
         .journal_file_size(embedded_mongodb::JournalFileSize::from_kibibytes(2048)?)
         .cache_size(embedded_mongodb::CacheSize::from_mebibytes(64)?);
@@ -272,7 +298,7 @@ fn open_options(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn generated_id(dir: &Path) -> Result<()> {
+pub fn generated_id(dir: &Path) -> Result<()> {
     let client = engine(dir)?;
     let items = client.database("t").collection::<Document>("items");
     let inserted = items.insert_one(doc! { "name": "embedded" })?;
@@ -295,7 +321,7 @@ fn insert_many_large(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn bson_types(dir: &Path) -> Result<()> {
+pub fn bson_types(dir: &Path) -> Result<()> {
     use embedded_mongodb::bson::{
         Binary, Decimal128, Regex, Timestamp, cstr, oid::ObjectId, spec::BinarySubtype,
     };
@@ -322,7 +348,7 @@ fn bson_types(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn duplicate_key(dir: &Path) -> Result<()> {
+pub fn duplicate_key(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let items = client.database("t").collection::<Document>("items");
     match items.insert_one(doc! { "_id": 1 }) {
@@ -333,7 +359,7 @@ fn duplicate_key(dir: &Path) -> Result<()> {
     }
 }
 
-fn update(dir: &Path) -> Result<()> {
+pub fn update(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let reply = client.database("t").run_command(&doc! {
         "update": "items",
@@ -352,7 +378,7 @@ fn update(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn delete(dir: &Path) -> Result<()> {
+pub fn delete(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let reply = client.database("t").run_command(&doc! {
         "delete": "items", "deletes": [{ "q": { "kind": "a" }, "limit": 0 }],
@@ -361,7 +387,7 @@ fn delete(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn find_and_modify(dir: &Path) -> Result<()> {
+pub fn find_and_modify(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let reply = client.database("t").run_command(&doc! {
         "findAndModify": "items", "query": { "_id": 2 },
@@ -371,7 +397,7 @@ fn find_and_modify(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn unordered_bulk(dir: &Path) -> Result<()> {
+pub fn unordered_bulk(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let result = client.database("t").run_command(&doc! {
         "insert": "items", "ordered": false,
@@ -391,7 +417,7 @@ fn unordered_bulk(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn query_operators(dir: &Path) -> Result<()> {
+pub fn query_operators(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let items = client.database("t").collection::<Document>("items");
     let ids = |filter: Document| -> Result<Vec<i32>> {
@@ -411,7 +437,7 @@ fn query_operators(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn find_options(dir: &Path) -> Result<()> {
+pub fn find_options(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let reply = client.database("t").run_command(&doc! {
         "find": "items", "filter": {}, "sort": { "qty": -1 }, "skip": 1, "limit": 1,
@@ -422,7 +448,7 @@ fn find_options(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn cursor_batches(dir: &Path) -> Result<()> {
+pub fn cursor_batches(dir: &Path) -> Result<()> {
     let client = engine(dir)?;
     let items = client.database("t").collection::<Document>("items");
     items.insert_many((0..250).map(|n| doc! { "n": n }))?;
@@ -452,7 +478,7 @@ fn cursor_drop_kills(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn counting(dir: &Path) -> Result<()> {
+pub fn counting(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let db = client.database("t");
     ensure!(
@@ -471,7 +497,7 @@ fn counting(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn regex(dir: &Path) -> Result<()> {
+pub fn regex(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let found = client
         .database("t")
@@ -482,7 +508,7 @@ fn regex(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn collation(dir: &Path) -> Result<()> {
+pub fn collation(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let reply = client.database("t").run_command(&doc! {
         "find": "items", "filter": { "name": "ADA" },
@@ -492,7 +518,7 @@ fn collation(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn server_side_js(dir: &Path) -> Result<()> {
+pub fn server_side_js(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let reply = client.database("t").run_command(&doc! {
         "find": "items", "filter": { "$where": "this.qty > 15" },
@@ -501,14 +527,14 @@ fn server_side_js(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn explain_stage(client: &Client, filter: Document, stage: &str) -> Result<bool> {
+pub fn explain_stage(client: &Client, filter: Document, stage: &str) -> Result<bool> {
     let plan = client.database("t").run_command(&doc! {
         "explain": { "find": "items", "filter": filter }, "verbosity": "queryPlanner",
     })?;
     Ok(format!("{plan:?}").contains(stage))
 }
 
-fn index_used(dir: &Path) -> Result<()> {
+pub fn index_used(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     client.database("t").run_command(&doc! {
         "createIndexes": "items",
@@ -523,7 +549,7 @@ fn index_used(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn unique_index(dir: &Path) -> Result<()> {
+pub fn unique_index(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let db = client.database("t");
     db.run_command(&doc! { "createIndexes": "items", "indexes": [{ "key": { "name": 1 }, "name": "n", "unique": true }] })?;
@@ -540,7 +566,7 @@ fn unique_index(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn partial_index(dir: &Path) -> Result<()> {
+pub fn partial_index(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     client.database("t").run_command(&doc! { "createIndexes": "items", "indexes": [
         { "key": { "qty": 1 }, "name": "big", "partialFilterExpression": { "qty": { "$gt": 15 } } },
@@ -550,7 +576,7 @@ fn partial_index(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn text_index(dir: &Path) -> Result<()> {
+pub fn text_index(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let db = client.database("t");
     db.run_command(&doc! { "createIndexes": "items", "indexes": [{ "key": { "name": "text" }, "name": "txt" }] })?;
@@ -562,7 +588,7 @@ fn text_index(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn geo_index(dir: &Path) -> Result<()> {
+pub fn geo_index(dir: &Path) -> Result<()> {
     let client = engine(dir)?;
     let db = client.database("t");
     db.run_command(&doc! { "insert": "places", "documents": [
@@ -579,7 +605,7 @@ fn geo_index(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn ttl_expires(dir: &Path) -> Result<()> {
+pub fn ttl_expires(dir: &Path) -> Result<()> {
     let client = engine(dir)?;
     let db = client.database("t");
     db.run_command(&doc! { "createIndexes": "events", "indexes": [
@@ -598,7 +624,7 @@ fn ttl_expires(dir: &Path) -> Result<()> {
     bail!("the expired document is still there after 75 seconds")
 }
 
-fn aggregation_basic(dir: &Path) -> Result<()> {
+pub fn aggregation_basic(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let report = aggregate(
         &client,
@@ -622,7 +648,7 @@ fn aggregation_basic(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn aggregation_joins(dir: &Path) -> Result<()> {
+pub fn aggregation_joins(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let joined = aggregate(
         &client,
@@ -642,7 +668,7 @@ fn aggregation_joins(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn aggregation_multi(dir: &Path) -> Result<()> {
+pub fn aggregation_multi(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let out = aggregate(
         &client,
@@ -663,7 +689,7 @@ fn aggregation_multi(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn window_fields(dir: &Path) -> Result<()> {
+pub fn window_fields(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let out = aggregate(
         &client,
@@ -680,7 +706,7 @@ fn window_fields(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn aggregation_output(dir: &Path) -> Result<()> {
+pub fn aggregation_output(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     aggregate(&client, "items", vec![doc! { "$out": "copy" }])?;
     aggregate(
@@ -692,7 +718,7 @@ fn aggregation_output(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn aggregation_js(dir: &Path) -> Result<()> {
+pub fn aggregation_js(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let out = aggregate(
         &client,
@@ -705,7 +731,7 @@ fn aggregation_js(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn collection_administration(dir: &Path) -> Result<()> {
+pub fn collection_administration(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     let db = client.database("t");
     db.run_command(&doc! { "create": "extra" })?;
@@ -722,7 +748,7 @@ fn collection_administration(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn capped(dir: &Path) -> Result<()> {
+pub fn capped(dir: &Path) -> Result<()> {
     let client = engine(dir)?;
     let db = client.database("t");
     db.run_command(&doc! { "create": "log", "capped": true, "size": 4096, "max": 3 })?;
@@ -732,7 +758,7 @@ fn capped(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn views(dir: &Path) -> Result<()> {
+pub fn views(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     client.database("t").run_command(&doc! {
         "create": "big", "viewOn": "items", "pipeline": [{ "$match": { "qty": { "$gt": 15 } } }],
@@ -741,7 +767,7 @@ fn views(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn validation(dir: &Path) -> Result<()> {
+pub fn validation(dir: &Path) -> Result<()> {
     let client = engine(dir)?;
     let db = client.database("t");
     db.run_command(&doc! { "create": "strict", "validator": { "$jsonSchema": {
@@ -760,7 +786,7 @@ fn validation(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn time_series(dir: &Path) -> Result<()> {
+pub fn time_series(dir: &Path) -> Result<()> {
     let client = engine(dir)?;
     let db = client.database("t");
     db.run_command(
@@ -773,7 +799,7 @@ fn time_series(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn threads(dir: &Path) -> Result<()> {
+pub fn threads(dir: &Path) -> Result<()> {
     let client = engine(dir)?;
     thread::scope(|scope| {
         let workers = (0..8).map(|t| {
@@ -793,7 +819,7 @@ fn threads(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn async_api(dir: &Path) -> Result<()> {
+pub fn async_api(dir: &Path) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -833,7 +859,7 @@ fn identity(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn authentication(dir: &Path) -> Result<()> {
+pub fn authentication(dir: &Path) -> Result<()> {
     let client = engine(dir)?;
     client
         .database("admin")
@@ -844,7 +870,7 @@ fn authentication(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn transactions(dir: &Path) -> Result<()> {
+pub fn transactions(dir: &Path) -> Result<()> {
     let client = engine(dir)?;
     let session = doc! { "id": embedded_mongodb::bson::Uuid::new() };
     client.database("t").run_command(&doc! { "create": "tx" })?;
@@ -855,21 +881,21 @@ fn transactions(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn change_streams(dir: &Path) -> Result<()> {
+pub fn change_streams(dir: &Path) -> Result<()> {
     let client = engine(dir)?;
     client.database("t").run_command(&doc! { "create": "c" })?;
     aggregate(&client, "c", vec![doc! { "$changeStream": {} }])?;
     Ok(())
 }
 
-fn replication(dir: &Path) -> Result<()> {
+pub fn replication(dir: &Path) -> Result<()> {
     engine(dir)?
         .database("admin")
         .run_command(&doc! { "replSetGetStatus": 1 })?;
     Ok(())
 }
 
-fn backup(dir: &Path) -> Result<()> {
+pub fn backup(dir: &Path) -> Result<()> {
     let client = seeded(dir)?;
     client.database("admin").run_command(&doc! {
         "aggregate": 1, "pipeline": [{ "$backupCursor": {} }], "cursor": {},
@@ -877,7 +903,7 @@ fn backup(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn encryption(dir: &Path) -> Result<()> {
+pub fn encryption(dir: &Path) -> Result<()> {
     let client = engine(dir)?;
     client
         .database("t")
@@ -885,7 +911,7 @@ fn encryption(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn sharding(dir: &Path) -> Result<()> {
+pub fn sharding(dir: &Path) -> Result<()> {
     engine(dir)?
         .database("admin")
         .run_command(&doc! { "enableSharding": "t" })?;

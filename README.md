@@ -476,6 +476,9 @@ real engine. CI fails when a supported feature stops working, or when the file i
 After changing a probe, regenerate it with `UPDATE_SUPPORT_REPORT=1 cargo test --test
 support_matrix`.
 
+[`docs/SQLITE_COMPARISON.md`](docs/SQLITE_COMPARISON.md) compares these features with SQLite's.
+The same command generates and checks it.
+
 ### ✅ Tested
 
 - **Lifecycle and persistence** — open, clean close, reopen, and persistence on disk.
