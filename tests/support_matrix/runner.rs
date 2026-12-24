@@ -1,7 +1,7 @@
 //! Runs a probe in a child process and reports whether it passed.
 
 use crate::{
-    probes::{PROBES, Probe, Status},
+    probes::{Probe, Status},
     scratch,
 };
 use anyhow::{Context, Result, anyhow};
@@ -87,15 +87,23 @@ fn run_probe(index: usize, probe: &Probe) -> Result<Outcome> {
         Some(exit) => (Status::Unsupported, format!("{exit}: {last}")),
         None => (Status::Unsupported, format!("timed out after {TIMEOUT:?}")),
     };
-    eprintln!("{:<12} {:<70} {status:?}", probe.area, probe.feature);
+    if !detail.is_empty() {
+        eprintln!("{:?} \"{}\" failed: {detail}", probe.engine, probe.feature);
+    }
+    eprintln!(
+        "{:<8} {:<12} {:<70} {status:?}",
+        format!("{:?}", probe.engine),
+        probe.area,
+        probe.feature
+    );
     Ok(Outcome { status, detail })
 }
 
-pub fn run_child(index: &str) -> Result<()> {
+pub fn run_child(probes: &[Probe], index: &str) -> Result<()> {
     let probe = index
         .parse::<usize>()
         .ok()
-        .and_then(|index| PROBES.get(index))
+        .and_then(|index| probes.get(index))
         .ok_or_else(|| anyhow!("no probe numbered {index}"))?;
     let dir = scratch::directory("probe-");
     (probe.check)(dir.path())
